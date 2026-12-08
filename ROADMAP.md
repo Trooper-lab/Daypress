@@ -19,6 +19,7 @@ This document is the canonical milestone tracker for Daypress (`https://daypress
 | **`0.8.5`** | WordPress-Native Admin & Editor Ergonomics (Screen Options, Movable/Collapsible Meta Boxes & Blocks, Quick/Bulk Edit) | **Shipped** |
 | **`0.9.0`** | Built-in Newsletters, Outbound Webhooks, Zero-Flicker A/B Testing & WebAssembly Crates | **Shipped** |
 | **`1.0`** | First Stable Release (100/100 Security Audit, Benchmarks, Stable Schema v100 & 100% WP Migration Sign-Off) | **Shipped (`v1.0.6`)** |
+| **`1.1.0`** | DayCanvas (Canvas Studio) Freeform Visual Editor, Interactions, Preset Library, Unified 2-Workflow Ownership & Branded Admin Dialogs | **Shipped (`v1.1.0`)** |
 
 ---
 
@@ -124,3 +125,8 @@ This document is the canonical milestone tracker for Daypress (`https://daypress
 - [x] Published reproducible load, latency, and memory benchmark suite (Daypress vs. WordPress + PHP-FPM/Redis — `/wp-json/daypress/v1/benchmarks/run` & `BENCHMARKS.md`)
 - [x] Stable SQLite schema (`DAYPRESS_SCHEMA_VERSION = 100`, `daypress_schema_migrations`) & WebAssembly extension ABI (`WASM_ABI_VERSION = 1`) backward-compatibility guarantees
 - [x] Production sign-off on **70%+ 1-click migration fidelity** across real-world Elementor, Divi, Gutenberg, and Classic WordPress websites (`/wp-json/daypress/v1/migration/signoff`)
+
+### `1.1.0` — DayCanvas (Canvas Studio) & Unified 2-Workflow Ownership (`Shipped — v1.1.0`)
+- [x] Freeform visual artboard `Canvas` AST node with fluid rendering, phone layouts, full-bleed backgrounds, form skins, and scroll/hover interactions (`daypress-ast`)
+- [x] **DayCanvas / Canvas Studio (`/d-admin/canvas`)** with layers, inspector, guides, motion/interactions panel, page settings, preview, and saved preset library (`/wp-json/daypress/v1/canvas/presets`)
+- [x] Unified 2-workflow ownership (`blocks` vs `daystudio` / `canvas`), builder lock & handoff guards, DayStudio submenu (`Flow Builder` + `DayCanvas`), split "Add New Page" workflow picker, and branded in-app confirm/prompt toast dialogs

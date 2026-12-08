@@ -7,7 +7,7 @@
 
 The long-term goal is a CMS that most WordPress sites can move to with their content and design intact. **We are not there yet.** Today Daypress is good for building new sites, and it has an experimental WordPress importer that we want to improve together with the community.
 
-> **Status: Stable (`v1.0.6`).** Daypress includes a locked SQLite Schema Contract (`v100`), WebAssembly Host ABI (`v1`), a built-in 10-point Security & Production Readiness Audit (`daypress doctor` & `/d-admin/site-health`), reproducible performance benchmarks ([`BENCHMARKS.md`](BENCHMARKS.md)), and `70%+` (`95%–100%` tested) 1-Click WordPress migration sign-off across Elementor, Divi, Gutenberg, and Classic sites. Always keep backups when upgrading or migrating production sites.
+> **Status: Stable (`v1.1.0`).** Daypress includes a locked SQLite Schema Contract (`v100`), WebAssembly Host ABI (`v1`), **DayCanvas (Canvas Studio)** freeform visual editor alongside DayStudio Flow Builder, a built-in 10-point Security & Production Readiness Audit (`daypress doctor` & `/d-admin/site-health`), reproducible performance benchmarks ([`BENCHMARKS.md`](BENCHMARKS.md)), and `70%+` (`95%–100%` tested) 1-Click WordPress migration sign-off across Elementor, Divi, Gutenberg, and Classic sites. Always keep backups when upgrading or migrating production sites.
 
 | Public site | DayStudio visual builder |
 | :---: | :---: |
@@ -44,7 +44,7 @@ The long-term goal is a CMS that most WordPress sites can move to with their con
 - A new install starts with sample content you can edit or delete: a "Hello world!" post, a sample page, and a page built with DayStudio.
 
 **Designing the site**
-- **DayStudio**, a drag-and-drop page builder: sections, containers, grids, headings, text, buttons, images, video, and more. Layouts are stored as JSON and rendered on the server.
+- **DayStudio Flow Builder (`/d-admin/builder`)** & **DayCanvas / Canvas Studio (`/d-admin/canvas`)**: choose between structured responsive flow layouts (sections, containers, grids, headings, text, buttons, images, video) or a freeform visual artboard editor with fluid positioning, phone layouts, full-bleed backgrounds, form skins, motion/interactions panel, saved preset library, and unified 2-workflow ownership with safe handoff guards. Layouts are stored as JSON and rendered on the server.
 - The DayStudio canvas loads the site's header, footer, and theme CSS, and matches the published page across desktop (`1200px`), tablet (`768px`), and mobile (`375px`) breakpoints, including root-level (`body`, `:root`, `html`) container queries and font-stack parity.
 - **Dynamic Theme Templates, Synced Components (Symbols), Visual Mega Menus, Site-Wide Modals & Filterable Collection Grids (`/d-admin/headers-footers` & DayStudio)**: visual Single Post, Single Page, Archive, Category, Author, and 404 templates with dynamic field bindings (`{{post.title}}`, `{{post.date}}`, `{{author.name}}`, `{{post.featured_image}}`, `{{acf.*}}`), Figma-style Synced Global Components (`SymbolInstance`) with per-instance text/media/link overrides and 1-click detach, visual Mega Menu dropdown panels (`mega_menu_template_id`), site-wide Announcement Bars / Slide-In Modals, and interactive **Collection Grids** (`LoopGrid` / `CollectionGrid`) with taxonomy filter bar pills, sort dropdowns, instant keyword search, card skins (`editorial`, `boxed`, `minimal`, `horizontal`), and structured field badges.
 - A customizer for colors, fonts, and custom CSS.
@@ -135,6 +135,7 @@ See [ROADMAP.md](ROADMAP.md) for the detailed sub-feature checklists.
 | **`0.8.5`** | WordPress-Native Admin & Editor Ergonomics (Screen Options, Movable/Collapsible Meta Boxes & Blocks, Quick/Bulk Edit) | **Shipped** |
 | **`0.9.0`** | Built-in Newsletters, Outbound Webhooks, Zero-Flicker A/B Testing & WebAssembly Crates | **Shipped** |
 | **`1.0`** | First Stable Release (Automated Security & Readiness Audit, Reproducible Benchmarks, Stable Schema v100 / Wasm ABI v1 & 70%+ WP Migration Sign-off) | **Shipped (`v1.0.6`)** |
+| **`1.1.0`** | DayCanvas (Canvas Studio) Freeform Visual Editor, Interactions, Preset Library, Unified 2-Workflow Ownership & Branded Admin Dialogs | **Shipped (`v1.1.0`)** |
 
 ---
 
