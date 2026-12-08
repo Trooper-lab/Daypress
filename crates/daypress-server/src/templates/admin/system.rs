@@ -111,14 +111,10 @@ pub fn render_engine_view_with_cache(
                     body: JSON.stringify({{}})
                 }});
                 const data = await res.json();
-                if (typeof showToast === 'function') {{
-                    showToast('✓ SSR Hot Cache purged!');
-                }} else {{
-                    alert(data.message || 'Hot cache purged!');
-                }}
+                showToast(data.message || '✓ SSR Hot Cache purged!');
                 setTimeout(() => location.reload(), 350);
             }} catch (err) {{
-                alert('Error purging hot cache: ' + err);
+                showToast('Error purging hot cache: ' + err, true);
             }}
         }}
         async function saveCfPurgeSettings() {{
@@ -131,30 +127,30 @@ pub fn render_engine_view_with_cache(
                     body: JSON.stringify({{ cf_zone_id, cf_api_token: cf_api_token || undefined }})
                 }});
                 if (res.ok) {{
-                    if (typeof showToast === 'function') showToast('✓ Cloudflare purge settings saved & cache purged!');
+                    showToast('✓ Cloudflare purge settings saved & cache purged!');
                     setTimeout(() => location.reload(), 400);
                 }}
             }} catch (err) {{
-                alert('Error saving Cloudflare settings: ' + err);
+                showToast('Error saving Cloudflare settings: ' + err, true);
             }}
         }}
         async function runVacuum() {{
             try {{
                 const res = await fetch('/wp-json/daypress/v1/vacuum', {{ method: 'POST' }});
                 const data = await res.json();
-                alert(data.message || 'VACUUM completed!');
-                location.reload();
+                showToast(data.message || 'VACUUM completed!');
+                setTimeout(() => location.reload(), 500);
             }} catch (err) {{
-                alert('Error running VACUUM: ' + err);
+                showToast('Error running VACUUM: ' + err, true);
             }}
         }}
         async function runIntegrityCheck() {{
             try {{
                 const res = await fetch('/wp-json/daypress/v1/integrity-check');
                 const data = await res.json();
-                alert('Integrity Status: ' + (data.integrity || 'ok'));
+                showToast('Integrity Status: ' + (data.integrity || 'ok'));
             }} catch (err) {{
-                alert('Error running integrity check: ' + err);
+                showToast('Error running integrity check: ' + err, true);
             }}
         }}
         </script>
@@ -326,7 +322,7 @@ pub fn render_tags_view(
             }}
 
             async function deleteTerm(id) {{
-                if (!confirm('Delete this {singular}?')) return;
+                if (!(await dayConfirm('Delete this {singular}?', {{ danger: true, okText: 'Delete' }}))) return;
                 try {{
                     const res = await fetch('{endpoint}/' + id + '?force=true', {{
                         method: 'DELETE'

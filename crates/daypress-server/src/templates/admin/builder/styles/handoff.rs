@@ -8,8 +8,10 @@ pub const CSS_HANDOFF: &str = r#"
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 64px 28px;
-    min-height: 460px;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 48px 24px;
+    min-height: calc(100vh - 96px);
     background: var(--day-chassis-subtle, #0a0b0c);
     color: var(--day-ink, #efe9de);
 }

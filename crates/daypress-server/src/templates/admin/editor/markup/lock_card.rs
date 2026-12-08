@@ -6,17 +6,22 @@ pub(super) fn render_top_builder_btn(initial_id: &str, editor_mode: &str) -> Str
     if !initial_id.is_empty() {
         if editor_mode == "canvas" {
             format!(
-                r#"<a id="topBuilderBtn" href="/d-admin/canvas?post={}" class="page-title-action">Edit in Canvas Studio</a>"#,
+                r#"<a id="topBuilderBtn" href="/d-admin/canvas?post={}" class="page-title-action">Edit in DayCanvas</a>"#,
                 initial_id
             )
-        } else {
+        } else if editor_mode == "daystudio" {
             format!(
                 r#"<a id="topBuilderBtn" href="/d-admin/builder?post={}" class="page-title-action">Edit with DayStudio</a>"#,
                 initial_id
             )
+        } else {
+            format!(
+                r#"<a id="topBuilderBtn" href="/d-admin/builder?post={id}" class="page-title-action">Edit with DayStudio</a><button type="button" id="topCanvasBtn" class="page-title-action" onclick="switchToVisualBuilder('canvas')">Edit with DayCanvas</button>"#,
+                id = initial_id
+            )
         }
     } else {
-        r#"<button type="button" class="page-title-action" id="btnEditVisualBuilder" onclick="switchToVisualBuilder()">Edit with DayStudio</button>"#.to_string()
+        r#"<button type="button" class="page-title-action" id="btnEditVisualBuilder" onclick="switchToVisualBuilder('daystudio')">Edit with DayStudio</button><button type="button" class="page-title-action" id="btnEditCanvasBuilder" onclick="switchToVisualBuilder('canvas')">Edit with DayCanvas</button>"#.to_string()
     }
 }
 

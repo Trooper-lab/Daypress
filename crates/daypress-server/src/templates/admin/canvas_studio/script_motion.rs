@@ -79,7 +79,7 @@ CS.playAll = () => {
 
 async function transitionEverywhere() {
     const t = S.canvas.data.transition || "", others = (S.pages || []).filter(p => p.id !== S.boot.postId && p.layout && p.layout.root);
-    if (!confirm(`Use “${(TRANS.find(x => x[0] === t) || [, "None"])[1]}” on ${others.length + 1} canvas page${others.length ? "s" : ""}? Pages open in another tab should be reloaded first.`)) return;
+    if (!(await CS.confirm(`Use “${(TRANS.find(x => x[0] === t) || [, "None"])[1]}” on ${others.length + 1} canvas page${others.length ? "s" : ""}? Pages open in another tab should be reloaded first.`))) return;
     let failed = 0;
     for (const p of others) {
         const cv = (p.layout.root.children || []).find(c => c.type === "Canvas");

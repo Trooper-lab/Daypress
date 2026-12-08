@@ -49,7 +49,7 @@ pub fn render_revisions_script(type_singular: &str) -> String {
             async function restorePostRevision(revId) {{
                 const pid = activePostId ? parseInt(activePostId, 10) : 0;
                 if (!pid || !revId) return;
-                if (!confirm('Restore revision #' + revId + '? The current state will also be preserved as a new revision snapshot.')) return;
+                if (!(await dayConfirm('Restore revision #' + revId + '? The current state will also be preserved as a new revision snapshot.', {{ okText: 'Restore' }}))) return;
                 try {{
                     const res = await fetch('/wp-json/wp/v2/posts/' + pid + '/revisions/' + revId, {{ method: 'POST' }});
                     if (res.ok) {{

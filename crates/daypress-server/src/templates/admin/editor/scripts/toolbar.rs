@@ -80,11 +80,21 @@ pub const JS_TOOLBAR: &str = r###"
                 markDirty();
             }
 
-            function insertLinkPrompt() {
-                const url = prompt("Enter URL destination (e.g. https://... or /about-us/):", "https://");
+            async function insertLinkPrompt() {
+                let savedRange = null;
+                if (currentMode === 'visual') {
+                    const selObj = window.getSelection();
+                    if (selObj && selObj.rangeCount > 0) savedRange = selObj.getRangeAt(0).cloneRange();
+                }
+                const url = await dayPrompt("Enter URL destination (e.g. https://... or /about-us/):", "https://", { okText: 'Insert' });
                 if (!url) return;
                 if (currentMode === 'visual') {
                     visualEditor.focus();
+                    if (savedRange) {
+                        const selObj = window.getSelection();
+                        selObj.removeAllRanges();
+                        selObj.addRange(savedRange);
+                    }
                     document.execCommand('createLink', false, url);
                     syncVisualToTextarea();
                 } else {

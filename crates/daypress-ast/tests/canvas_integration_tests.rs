@@ -372,7 +372,9 @@ fn test_layout_to_gutenberg_blocks_sorts_canvas_children_by_reading_order_and_st
     let p3 = blocks.find("Third visually (mid-right)").expect("item 3");
     let p4 = blocks.find("Fourth visually (row 3)").expect("item 4");
     let p5 = blocks.find("Canvas Custom Chip").expect("item 5");
-    let p_nested = blocks.find("Nested Canvas Container").expect("nested container item");
+    let p_nested = blocks
+        .find("Nested Canvas Container")
+        .expect("nested container item");
     let p6 = blocks
         .find("Fifth visually (unpositioned fallback)")
         .expect("item 6");
@@ -419,7 +421,10 @@ fn test_extract_legacy_root_page_template_preserves_layout_deserialization() {
             "children": []
         }
     }"#;
-    assert_eq!(extract_legacy_root_page_template(Some(empty_tpl_json)), None);
+    assert_eq!(
+        extract_legacy_root_page_template(Some(empty_tpl_json)),
+        None
+    );
 
     for (raw_tpl, expected) in [
         ("canvas", "canvas"),

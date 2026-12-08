@@ -216,13 +216,23 @@ async fn test_ownership_and_v106_auto_inference() {
     assert_eq!(infer_editor_mode(Some(&canvas_json), "", false), "canvas");
     assert_eq!(infer_editor_mode(Some(&ds_json), "", false), "daystudio");
     assert_eq!(
-        infer_editor_mode(Some(&gb_json), "<!-- wp:paragraph --><p>Block</p><!-- /wp:paragraph -->", false),
+        infer_editor_mode(
+            Some(&gb_json),
+            "<!-- wp:paragraph --><p>Block</p><!-- /wp:paragraph -->",
+            false
+        ),
         "blocks"
     );
-    assert_eq!(infer_editor_mode(Some(&acf_json), "<p>Classic</p>", false), "blocks");
+    assert_eq!(
+        infer_editor_mode(Some(&acf_json), "<p>Classic</p>", false),
+        "blocks"
+    );
     assert_eq!(infer_editor_mode(Some(&empty_json), "", false), "blocks");
     assert_eq!(infer_editor_mode(None, "", false), "blocks");
-    assert_eq!(infer_editor_mode(Some(&acf_json), "<p>Elem</p>", true), "daystudio");
+    assert_eq!(
+        infer_editor_mode(Some(&acf_json), "<p>Elem</p>", true),
+        "daystudio"
+    );
 
     // 2. Real v1.0.6-shaped SQLite rows (NO `_daypress_editor_mode` postmeta)
     let db_path = temp_db_path("v106_infer");
@@ -234,8 +244,20 @@ async fn test_ownership_and_v106_auto_inference() {
     {
         let raw_conn = rusqlite::Connection::open(&db_path).expect("open raw sqlite");
         for (slug, title, content, layout_opt, has_elem_meta) in [
-            ("v106-canvas", "v106 Canvas", "<p>cv</p>", Some(canvas_json.as_str()), false),
-            ("v106-daystudio", "v106 DayStudio", "<p>ds</p>", Some(ds_json.as_str()), false),
+            (
+                "v106-canvas",
+                "v106 Canvas",
+                "<p>cv</p>",
+                Some(canvas_json.as_str()),
+                false,
+            ),
+            (
+                "v106-daystudio",
+                "v106 DayStudio",
+                "<p>ds</p>",
+                Some(ds_json.as_str()),
+                false,
+            ),
             (
                 "v106-gutenberg",
                 "v106 Gutenberg",
@@ -243,9 +265,27 @@ async fn test_ownership_and_v106_auto_inference() {
                 Some(gb_json.as_str()),
                 false,
             ),
-            ("v106-acf", "v106 ACF", "<p>Classic</p>", Some(acf_json.as_str()), false),
-            ("v106-empty", "v106 Empty", "", Some(empty_json.as_str()), false),
-            ("v106-elementor", "v106 Elementor", "<p>El</p>", Some(ds_json.as_str()), true),
+            (
+                "v106-acf",
+                "v106 ACF",
+                "<p>Classic</p>",
+                Some(acf_json.as_str()),
+                false,
+            ),
+            (
+                "v106-empty",
+                "v106 Empty",
+                "",
+                Some(empty_json.as_str()),
+                false,
+            ),
+            (
+                "v106-elementor",
+                "v106 Elementor",
+                "<p>El</p>",
+                Some(ds_json.as_str()),
+                true,
+            ),
         ] {
             raw_conn
                 .execute(
@@ -267,12 +307,54 @@ async fn test_ownership_and_v106_auto_inference() {
         }
     }
 
-    assert_eq!(file_db.get_post_by_id(legacy_ids["v106-canvas"]).unwrap().unwrap().editor_mode, "canvas");
-    assert_eq!(file_db.get_post_by_id(legacy_ids["v106-daystudio"]).unwrap().unwrap().editor_mode, "daystudio");
-    assert_eq!(file_db.get_post_by_id(legacy_ids["v106-gutenberg"]).unwrap().unwrap().editor_mode, "blocks");
-    assert_eq!(file_db.get_post_by_id(legacy_ids["v106-acf"]).unwrap().unwrap().editor_mode, "blocks");
-    assert_eq!(file_db.get_post_by_id(legacy_ids["v106-empty"]).unwrap().unwrap().editor_mode, "blocks");
-    assert_eq!(file_db.get_post_by_id(legacy_ids["v106-elementor"]).unwrap().unwrap().editor_mode, "daystudio");
+    assert_eq!(
+        file_db
+            .get_post_by_id(legacy_ids["v106-canvas"])
+            .unwrap()
+            .unwrap()
+            .editor_mode,
+        "canvas"
+    );
+    assert_eq!(
+        file_db
+            .get_post_by_id(legacy_ids["v106-daystudio"])
+            .unwrap()
+            .unwrap()
+            .editor_mode,
+        "daystudio"
+    );
+    assert_eq!(
+        file_db
+            .get_post_by_id(legacy_ids["v106-gutenberg"])
+            .unwrap()
+            .unwrap()
+            .editor_mode,
+        "blocks"
+    );
+    assert_eq!(
+        file_db
+            .get_post_by_id(legacy_ids["v106-acf"])
+            .unwrap()
+            .unwrap()
+            .editor_mode,
+        "blocks"
+    );
+    assert_eq!(
+        file_db
+            .get_post_by_id(legacy_ids["v106-empty"])
+            .unwrap()
+            .unwrap()
+            .editor_mode,
+        "blocks"
+    );
+    assert_eq!(
+        file_db
+            .get_post_by_id(legacy_ids["v106-elementor"])
+            .unwrap()
+            .unwrap()
+            .editor_mode,
+        "daystudio"
+    );
 
     drop(file_db);
     let _ = std::fs::remove_file(&db_path);
@@ -449,11 +531,17 @@ async fn test_ownership_and_v106_auto_inference() {
         .unwrap();
     assert_eq!(wxr_res.status(), StatusCode::OK);
     assert_eq!(
-        db.get_post_by_slug("wxr-gutenberg").unwrap().unwrap().editor_mode,
+        db.get_post_by_slug("wxr-gutenberg")
+            .unwrap()
+            .unwrap()
+            .editor_mode,
         "blocks"
     );
     assert_eq!(
-        db.get_post_by_slug("wxr-divi").unwrap().unwrap().editor_mode,
+        db.get_post_by_slug("wxr-divi")
+            .unwrap()
+            .unwrap()
+            .editor_mode,
         "daystudio"
     );
 }
@@ -603,7 +691,9 @@ async fn test_post_editor_lock_card_and_to_blocks_conversion() {
     assert!(ds_editor_html.contains("Switch to Block Editor"));
     assert!(ds_editor_html.contains("confirmSwitchToBlocks"));
     // Sidebar Page Settings remain available in DOM
-    assert!(ds_editor_html.contains("pageTemplateSelect") || ds_editor_html.contains("Page Attributes"));
+    assert!(
+        ds_editor_html.contains("pageTemplateSelect") || ds_editor_html.contains("Page Attributes")
+    );
     assert!(ds_editor_html.contains("seoTitle") || ds_editor_html.contains("SEO"));
     assert!(!ds_editor_html.contains("value=\"_daypress_editor_mode\""));
 
@@ -670,7 +760,12 @@ async fn test_post_editor_lock_card_and_to_blocks_conversion() {
     // Public SSR after conversion renders inside .entry-content without dp-visual-canvas and with zero raw <!-- wp: leaks
     let ssr_after_convert = app
         .clone()
-        .oneshot(Request::builder().uri("/locked-ds-page/").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/locked-ds-page/")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     assert_eq!(ssr_after_convert.status(), StatusCode::OK);
@@ -696,7 +791,12 @@ async fn test_post_editor_lock_card_and_to_blocks_conversion() {
     assert_eq!(edit_blocks_res.status(), StatusCode::OK);
     let ssr_after_edit = app
         .clone()
-        .oneshot(Request::builder().uri("/locked-ds-page/").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::builder()
+                .uri("/locked-ds-page/")
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
     let ssr_edit_html = read_text(ssr_after_edit).await;
@@ -718,7 +818,10 @@ async fn test_post_editor_lock_card_and_to_blocks_conversion() {
     assert_eq!(cv_convert.status(), StatusCode::OK);
     let cv_json = read_json(cv_convert).await;
     assert_eq!(cv_json["editor_mode"], "blocks");
-    assert!(cv_json["content"].as_str().unwrap().contains("Canvas Headline"));
+    assert!(cv_json["content"]
+        .as_str()
+        .unwrap()
+        .contains("Canvas Headline"));
     assert!(db.get_post_layout(cv.id).unwrap().is_none());
 }
 
@@ -754,7 +857,8 @@ async fn test_cross_builder_handoff_guards_and_template_exemption() {
             ..Default::default()
         })
         .unwrap();
-    let ds_json = serde_json::to_string(&sample_daystudio_layout("Guarded Flow", "Section text")).unwrap();
+    let ds_json =
+        serde_json::to_string(&sample_daystudio_layout("Guarded Flow", "Section text")).unwrap();
     db.save_post_layout(ds.id, &ds_json, None).unwrap();
 
     // Theme Template for exemption check
@@ -807,7 +911,10 @@ async fn test_cross_builder_handoff_guards_and_template_exemption() {
         .unwrap();
     assert_eq!(tpl_open.status(), StatusCode::OK);
     let tpl_html = read_text(tpl_open).await;
-    assert!(tpl_html.contains(&format!("template:{}", tpl.id)) || tpl_html.contains("Global Header Template"));
+    assert!(
+        tpl_html.contains(&format!("template:{}", tpl.id))
+            || tpl_html.contains("Global Header Template")
+    );
 
     // 3. Opening a DayStudio page in Canvas Studio renders handoff banner and NEVER injects a Canvas node into DB
     let cv_open_ds = app
@@ -933,7 +1040,11 @@ async fn test_unified_page_settings_editor_authz_and_canvas_chrome() {
 
     let matrix_admin_res = app
         .clone()
-        .oneshot(admin_req("GET", "/wp-json/daypress/v1/templates/matrix", None))
+        .oneshot(admin_req(
+            "GET",
+            "/wp-json/daypress/v1/templates/matrix",
+            None,
+        ))
         .await
         .unwrap();
     assert_eq!(matrix_admin_res.status(), StatusCode::OK);
@@ -1046,10 +1157,7 @@ async fn test_unified_page_settings_editor_authz_and_canvas_chrome() {
     assert_eq!(toggle_off.status(), StatusCode::OK);
     let off_json = read_json(toggle_off).await;
     assert_eq!(off_json["template"], "canvas");
-    assert_eq!(
-        off_json["meta"]["_daypress_prev_template"],
-        "full-width"
-    );
+    assert_eq!(off_json["meta"]["_daypress_prev_template"], "full-width");
 
     // Check cs-chrome back on using prevTemplate
     let toggle_on = app
@@ -1069,13 +1177,20 @@ async fn test_unified_page_settings_editor_authz_and_canvas_chrome() {
     assert_eq!(after.featured_media, 77);
     assert_eq!(after.lang_code, "en");
     assert_eq!(
-        after.meta.get("_np_footer_override").and_then(|v| v.as_str()),
+        after
+            .meta
+            .get("_np_footer_override")
+            .and_then(|v| v.as_str()),
         Some("fallback")
     );
 
     let matrix_after = app
         .clone()
-        .oneshot(admin_req("GET", "/wp-json/daypress/v1/templates/matrix", None))
+        .oneshot(admin_req(
+            "GET",
+            "/wp-json/daypress/v1/templates/matrix",
+            None,
+        ))
         .await
         .unwrap();
     assert_eq!(matrix_after.status(), StatusCode::OK);
@@ -1287,7 +1402,10 @@ async fn test_v106_backward_compatibility_and_schema_contract() {
         .unwrap();
     assert_eq!(reset_res.status(), StatusCode::OK);
     assert_eq!(
-        db.get_post_by_id(legacy_canvas_id).unwrap().unwrap().template,
+        db.get_post_by_id(legacy_canvas_id)
+            .unwrap()
+            .unwrap()
+            .template,
         "default"
     );
 
@@ -1483,7 +1601,10 @@ async fn test_cpt_header_override_save_draft_and_empty_canvas_to_blocks() {
     assert_eq!(to_blocks_json["content"], "");
     assert!(db.get_post_layout(shape_canvas.id).unwrap().is_none());
     assert_eq!(
-        db.get_post_by_id(shape_canvas.id).unwrap().unwrap().editor_mode,
+        db.get_post_by_id(shape_canvas.id)
+            .unwrap()
+            .unwrap()
+            .editor_mode,
         "blocks"
     );
 }

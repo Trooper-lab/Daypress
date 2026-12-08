@@ -911,7 +911,7 @@ pub fn render_erase_personal_data_view(settings: &DaypressSettingsResponse) -> S
             async function handleErasePersonalData(e) {
                 e.preventDefault();
                 const identifier = document.getElementById('eraseUserEmail').value;
-                if (!confirm('Are you sure you want to permanently erase personal data for ' + identifier + '? This action cannot be undone.')) return;
+                if (!(await dayConfirm('Are you sure you want to permanently erase personal data for ' + identifier + '? This action cannot be undone.', { danger: true, okText: 'Erase' }))) return;
 
                 try {
                     const res = await fetch('/d-admin/api/erase-personal-data', {

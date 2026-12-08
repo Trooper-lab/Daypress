@@ -218,7 +218,7 @@ pub fn render_comments_view(
             }}
 
             async function purgeCommentsByStatus(action) {{
-                if (!confirm('Permanently delete all comments in this bucket?')) return;
+                if (!(await dayConfirm('Permanently delete all comments in this bucket?', {{ danger: true, okText: 'Delete' }}))) return;
                 try {{
                     const res = await fetch('/wp-json/daypress/v1/comments/bulk', {{
                         method: 'POST',
@@ -342,7 +342,7 @@ pub fn render_comments_view(
             }}
 
             async function deleteCommentPermanent(id) {{
-                if (!confirm('Are you sure you want to permanently delete this comment?')) return;
+                if (!(await dayConfirm('Are you sure you want to permanently delete this comment?', {{ danger: true, okText: 'Delete' }}))) return;
                 try {{
                     const res = await fetch('/wp-json/wp/v2/comments/' + id + '?force=true', {{
                         method: 'DELETE'

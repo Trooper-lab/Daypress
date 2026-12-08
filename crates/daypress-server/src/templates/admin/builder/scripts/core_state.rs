@@ -100,6 +100,7 @@ pub const JS_CORE_STATE: &str = r###"
         const locked = isCanvasHandoffActive();
         state.isHandoffLocked = locked;
         const banner = document.getElementById("daystudio-handoff-banner");
+        const zoomWrap = document.getElementById("daystudio-zoom-wrapper");
         const canvas = document.getElementById("daystudio-canvas");
         const dropzone = document.getElementById("daystudio-bottom-dropzone");
         const selChrome = document.getElementById("daystudio-selection-chrome");
@@ -110,6 +111,7 @@ pub const JS_CORE_STATE: &str = r###"
         if (openCanvasBtn && state.postId) openCanvasBtn.href = `/d-admin/canvas?post=${state.postId}`;
         if (pageSettingsBtn && state.postId) pageSettingsBtn.href = `/d-admin/post?post=${state.postId}&action=edit&post_type=${encodeURIComponent(state.postType || "page")}`;
         if (banner) banner.style.display = locked ? "flex" : "none";
+        if (zoomWrap) zoomWrap.style.display = locked ? "none" : "";
         if (canvas) canvas.style.display = locked ? "none" : "";
         if (dropzone) dropzone.style.display = locked ? "none" : "";
         if (locked) {

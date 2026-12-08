@@ -368,13 +368,14 @@ pub fn render_post_new_view_with_fields(
         &known_tags_json,
     );
 
+    let post_type_attr = escape_html(post_type);
     let screen_options_panel = lock_card::EDITOR_SCREEN_OPTIONS_PANEL;
     let body = format!(
         r#"{screen_options_panel}
         <div class="page-header">
             <div><h1 class="page-title">{title_label}</h1>{add_new_action_btn}{top_builder_btn}{duplicate_btn_html}</div>
         </div>
-        <form id="postForm" data-editor-mode="{editor_mode}" data-header-override="{initial_header_override}" data-footer-override="{initial_footer_override}" onsubmit="savePost(event)">
+        <form id="postForm" data-post-type="{post_type_attr}" data-editor-mode="{editor_mode}" data-header-override="{initial_header_override}" data-footer-override="{initial_footer_override}" onsubmit="savePost(event)">
             <button type="submit" id="postFormSubmit" style="display: none;"></button>
             <input type="hidden" id="featured_media" value="{initial_featured_media}" />
             <div id="editorColumnsGrid" style="display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 20px; align-items: start;"><div id="editorMainColumn" style="display: flex; flex-direction: column; min-width: 0;">{editor_card}{structured_fields_card}{acf_card}{custom_fields_card}{seo_card}</div>{sidebar_html}</div>

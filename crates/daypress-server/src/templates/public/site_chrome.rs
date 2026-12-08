@@ -50,10 +50,7 @@ pub fn is_blank_template_name(tpl: &str) -> bool {
 
 /// Resolves the effective page template for SSR, honoring `post.template` (`_wp_page_template`)
 /// first and falling back to legacy `v1.0.6` `layout_json.root.data.page_template` when empty.
-pub fn effective_template(
-    post: Option<&DaypressPostResponse>,
-    raw_layout: Option<&str>,
-) -> String {
+pub fn effective_template(post: Option<&DaypressPostResponse>, raw_layout: Option<&str>) -> String {
     if let Some(p) = post {
         let trimmed = p.template.trim();
         if !trimmed.is_empty() {

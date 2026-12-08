@@ -221,9 +221,7 @@ fn flatten_node(node: &DaypressNode, out: &mut Vec<String>, from_canvas: bool) {
                 return;
             }
             if strip_html_block_tags_check(trimmed) {
-                out.push(format!(
-                    "<!-- wp:html -->\n{trimmed}\n<!-- /wp:html -->"
-                ));
+                out.push(format!("<!-- wp:html -->\n{trimmed}\n<!-- /wp:html -->"));
             } else {
                 let comment_trimmed = strip_outer_html_comments(trimmed);
                 if is_single_paragraph_element(comment_trimmed) {
@@ -332,9 +330,7 @@ fn flatten_node(node: &DaypressNode, out: &mut Vec<String>, from_canvas: bool) {
             };
             let trimmed = rendered.trim();
             if !trimmed.is_empty() {
-                out.push(format!(
-                    "<!-- wp:html -->\n{trimmed}\n<!-- /wp:html -->"
-                ));
+                out.push(format!("<!-- wp:html -->\n{trimmed}\n<!-- /wp:html -->"));
             }
         }
     }

@@ -254,7 +254,11 @@ impl Database {
             .ok()
             .as_ref()
             .is_some_and(layout_json_contains_canvas);
-        Self::upsert_editor_mode_with_conn(&tx, post_id, if next_mode { "canvas" } else { "daystudio" })?;
+        Self::upsert_editor_mode_with_conn(
+            &tx,
+            post_id,
+            if next_mode { "canvas" } else { "daystudio" },
+        )?;
 
         let existing_tpl: String = tx
             .query_row(
@@ -264,7 +268,9 @@ impl Database {
             )
             .unwrap_or_default();
         if existing_tpl.trim().is_empty() {
-            if let Some(legacy_tpl) = daypress_ast::extract_legacy_root_page_template(Some(layout_json)) {
+            if let Some(legacy_tpl) =
+                daypress_ast::extract_legacy_root_page_template(Some(layout_json))
+            {
                 let _ = tx.execute(
                     "DELETE FROM postmeta WHERE post_id = ?1 AND meta_key = '_wp_page_template'",
                     params![post_id],

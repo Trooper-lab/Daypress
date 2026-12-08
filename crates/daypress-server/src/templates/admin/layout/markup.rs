@@ -447,6 +447,10 @@ pub fn render_admin_shell(
 					<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
 					<span>{nav_daystudio}</span>
 				</a>
+				<div class="nav-submenu">
+					<a href="/d-admin/builder" class="nav-subitem">Flow Builder</a>
+					<a href="/d-admin/canvas" class="nav-subitem">DayCanvas</a>
+				</div>
 			</div>
 
 			<!-- 6. COMMENTS -->
@@ -617,7 +621,15 @@ pub fn render_admin_shell(
 </div>
 
 <!-- Global Toast -->
-<div id="day-toast"></div>
+<div id="day-toast" role="status" aria-live="polite"><span id="day-toast-msg"></span><button type="button" id="day-toast-close" aria-label="Dismiss" onclick="document.getElementById('day-toast').style.display='none'">&times;</button></div>
+<div id="day-toast-dialog" role="alertdialog" aria-live="assertive">
+	<div id="day-toast-dialog-msg" class="dp-td-msg"></div>
+	<input id="day-toast-dialog-input" class="dp-td-input" type="text" style="display: none;" />
+	<div class="dp-td-actions">
+		<button type="button" id="day-toast-dialog-cancel" class="btn btn-secondary" style="min-height: 28px; padding: 3px 10px; font-size: 12px;">Cancel</button>
+		<button type="button" id="day-toast-dialog-ok" class="btn btn-primary" style="min-height: 28px; padding: 3px 12px; font-size: 12px;">Confirm</button>
+	</div>
+</div>
 
 <!-- Quick Search (Ctrl+K) -->
 <div id="day-qs-backdrop" onclick="if (event.target === this) dayCloseQuickSearch();">
@@ -753,14 +765,74 @@ pub fn render_admin_shell(
 </script>
 
 <script>
+	let __dayToastTimer = null;
 	function showToast(message, isError = false) {{
 		const toast = document.getElementById('day-toast');
-		toast.textContent = message;
-		toast.classList.toggle('is-error', isError);
+		const msgEl = document.getElementById('day-toast-msg');
+		if (!toast) return;
+		if (msgEl) msgEl.textContent = String(message || '');
+		else toast.textContent = String(message || '');
+		toast.classList.toggle('is-error', !!isError);
 		toast.style.display = 'flex';
-		setTimeout(() => {{
+		if (__dayToastTimer) clearTimeout(__dayToastTimer);
+		__dayToastTimer = setTimeout(() => {{
 			toast.style.display = 'none';
-		}}, 3500);
+			__dayToastTimer = null;
+		}}, isError ? 5000 : 3500);
+	}}
+
+	let __dayDialogCleanup = null;
+	function dayToastDialog(opts) {{
+		if (__dayDialogCleanup) __dayDialogCleanup(null);
+		return new Promise((resolve) => {{
+			const box = document.getElementById('day-toast-dialog');
+			const msgEl = document.getElementById('day-toast-dialog-msg');
+			const inp = document.getElementById('day-toast-dialog-input');
+			const btnCancel = document.getElementById('day-toast-dialog-cancel');
+			const btnOk = document.getElementById('day-toast-dialog-ok');
+			if (!box || !msgEl || !inp || !btnCancel || !btnOk) {{
+				resolve(opts.mode === 'prompt' ? null : false);
+				return;
+			}}
+			const isPrompt = opts.mode === 'prompt';
+			msgEl.textContent = String(opts.message || '');
+			inp.style.display = isPrompt ? 'block' : 'none';
+			inp.value = isPrompt ? String(opts.defaultValue || '') : '';
+			btnCancel.textContent = opts.cancelText || 'Cancel';
+			btnOk.textContent = opts.okText || (isPrompt ? 'OK' : 'Confirm');
+			btnOk.style.background = opts.danger ? 'var(--danger)' : '';
+			btnOk.style.borderColor = opts.danger ? 'var(--danger)' : '';
+			box.style.display = 'flex';
+
+			const finish = (val) => {{
+				box.style.display = 'none';
+				document.removeEventListener('keydown', onKey);
+				btnCancel.onclick = null;
+				btnOk.onclick = null;
+				__dayDialogCleanup = null;
+				resolve(val);
+			}};
+			const onKey = (e) => {{
+				if (e.key === 'Escape') {{ e.preventDefault(); finish(isPrompt ? null : false); }}
+				else if (e.key === 'Enter') {{ e.preventDefault(); finish(isPrompt ? inp.value : true); }}
+			}};
+			__dayDialogCleanup = () => finish(isPrompt ? null : false);
+			btnCancel.onclick = () => finish(isPrompt ? null : false);
+			btnOk.onclick = () => finish(isPrompt ? inp.value : true);
+			document.addEventListener('keydown', onKey);
+			setTimeout(() => {{
+				if (isPrompt) {{ inp.focus(); inp.select(); }}
+				else {{ btnOk.focus(); }}
+			}}, 10);
+		}});
+	}}
+
+	function dayConfirm(message, opts = {{}}) {{
+		return dayToastDialog(Object.assign({{ mode: 'confirm', message }}, opts));
+	}}
+
+	function dayPrompt(message, defaultValue = '', opts = {{}}) {{
+		return dayToastDialog(Object.assign({{ mode: 'prompt', message, defaultValue }}, opts));
 	}}
 
 	document.querySelectorAll('#day-sidebar .nav-group').forEach(group => {{

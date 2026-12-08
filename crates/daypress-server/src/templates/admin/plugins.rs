@@ -323,7 +323,7 @@ pub fn render_plugins_view(
             }}
 
             async function uninstallCustomPlugin(slug) {{
-                if (!confirm('Uninstall custom plugin "' + slug + '" from SQLite?')) return;
+                if (!(await dayConfirm('Uninstall custom plugin "' + slug + '" from SQLite?', {{ danger: true, okText: 'Uninstall' }}))) return;
                 const nonce = (window.wpApiSettings && window.wpApiSettings.nonce) || '';
                 try {{
                     const res = await fetch('/d-admin/api/plugin-install', {{
@@ -1798,7 +1798,7 @@ pub fn render_forms_view_with_filters(
             }}
 
             async function deleteForm(id) {{
-                if (!confirm('Delete Form #' + id + ' and all its submissions?')) return;
+                if (!(await dayConfirm('Delete Form #' + id + ' and all its submissions?', {{ danger: true, okText: 'Delete' }}))) return;
                 const res = await fetch('/d-admin/api/forms', {{
                     method: 'POST',
                     headers: {{ 'Content-Type': 'application/json' }},
@@ -2000,7 +2000,7 @@ pub fn render_backups_view(
             }}
 
             async function restoreSnapshot(filename) {{
-                if (!confirm('Restore "' + filename + '" into the live SQLite database? Current state will be replaced by this point-in-time snapshot.')) return;
+                if (!(await dayConfirm('Restore "' + filename + '" into the live SQLite database? Current state will be replaced by this point-in-time snapshot.', {{ danger: true, okText: 'Restore' }}))) return;
                 const res = await fetch('/d-admin/api/backups', {{
                     method: 'POST',
                     headers: {{ 'Content-Type': 'application/json' }},
@@ -2015,7 +2015,7 @@ pub fn render_backups_view(
             }}
 
             async function deleteSnapshot(filename) {{
-                if (!confirm('Delete snapshot "' + filename + '"?')) return;
+                if (!(await dayConfirm('Delete snapshot "' + filename + '"?', {{ danger: true, okText: 'Delete' }}))) return;
                 const res = await fetch('/d-admin/api/backups', {{
                     method: 'POST',
                     headers: {{ 'Content-Type': 'application/json' }},

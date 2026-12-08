@@ -207,25 +207,82 @@ pub fn get_styles_forms() -> &'static str {
 			}
 		}
 
-		/* Toast */
+		/* Toast & Actionable Toast Prompts */
 		#day-toast {
 			position: fixed;
 			bottom: 24px;
 			right: 24px;
-			padding: 10px 16px;
+			max-width: 420px;
+			padding: 10px 14px 10px 16px;
 			background: var(--ink);
 			color: #ffffff;
 			border-radius: var(--radius-md);
+			box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
 			font: 500 13.5px/18px var(--font-sans);
 			display: none;
 			align-items: center;
-			gap: 8px;
+			gap: 10px;
 			z-index: 9999;
 		}
 
 		#day-toast.is-error {
 			background: var(--danger);
 			color: #ffffff;
+		}
+
+		#day-toast-close {
+			background: none;
+			border: none;
+			color: rgba(255, 255, 255, 0.78);
+			font-size: 16px;
+			line-height: 1;
+			cursor: pointer;
+			padding: 0 2px;
+			margin-left: auto;
+		}
+
+		#day-toast-close:hover {
+			color: #ffffff;
+		}
+
+		#day-toast-dialog {
+			position: fixed;
+			bottom: 24px;
+			right: 24px;
+			width: min(390px, calc(100vw - 32px));
+			padding: 14px 16px;
+			background: var(--paper-raised);
+			color: var(--ink);
+			border: 1px solid var(--rule-strong);
+			border-radius: var(--radius-md);
+			box-shadow: 0 14px 36px rgba(0, 0, 0, 0.22);
+			font: 400 13px/1.45 var(--font-sans);
+			display: none;
+			flex-direction: column;
+			gap: 10px;
+			z-index: 10000;
+		}
+
+		#day-toast-dialog .dp-td-msg {
+			white-space: pre-line;
+			color: var(--ink);
+		}
+
+		#day-toast-dialog .dp-td-input {
+			width: 100%;
+			padding: 6px 10px;
+			border: 1px solid var(--rule-strong);
+			border-radius: var(--radius-sm);
+			background: var(--paper);
+			color: var(--ink);
+			font: 400 13px/1.4 var(--font-sans);
+			box-sizing: border-box;
+		}
+
+		#day-toast-dialog .dp-td-actions {
+			display: flex;
+			justify-content: flex-end;
+			gap: 8px;
 		}
 
 		/* ==================== WORDPRESS POST/PAGE EDITOR (#titlediv, #postdivrich, .wp-switch-editor) ==================== */

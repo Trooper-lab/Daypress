@@ -224,7 +224,7 @@ CS.insertPreset = insert;
 CS.savePreset = async (ids, fallbackName) => {
     const nodes = S.canvas.children.filter(n => ids.includes(n.id));
     if (!nodes.length) return CS.toast("There's nothing on the page to save yet.");
-    const name = (prompt("Name this preset", fallbackName || "My preset") || "").trim();
+    const name = ((await CS.prompt("Name this preset", fallbackName || "My preset")) || "").trim();
     if (!name) return;
     const keys = {}, groups = {}, names = S.canvas.data.groups || {};
     const keyOf = gid => keys[gid] || (keys[gid] = "k" + Object.keys(keys).length);
@@ -265,7 +265,7 @@ function init() {
         if (b.dataset.save !== undefined) return CS.savePreset(CS.withGroups(S.sel), "My preset");
         if (b.dataset.del !== undefined) {
             const it = saved[Number(b.dataset.del)];
-            if (!confirm(`Delete the preset “${it.name}”?`)) return;
+            if (!(await CS.confirm(`Delete the preset “${it.name}”?`))) return;
             try { await storeSaved(saved.filter(p => p !== it)); CS.renderPresets(); } catch (err) { CS.toast("Couldn't delete: " + err.message); }
             return;
         }

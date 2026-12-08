@@ -1555,7 +1555,7 @@ pub fn render_headers_footers_script(
             }}
 
             async function deleteTemplate(id, title) {{
-                if (!confirm(`Delete "${{title}}" (#${{id}})? Pages using this component will automatically fall back to global rules.`)) {{
+                if (!(await dayConfirm(`Delete "${{title}}" (#${{id}})? Pages using this component will automatically fall back to global rules.`, {{ danger: true, okText: 'Delete' }}))) {{
                     return;
                 }}
                 try {{

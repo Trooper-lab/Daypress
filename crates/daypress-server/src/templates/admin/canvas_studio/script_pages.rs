@@ -97,7 +97,7 @@ async function duplicate(p) {
     } catch (err) { CS.toast("Couldn't duplicate: " + err.message); }
 }
 async function remove(p) {
-    if (!confirm(`Delete “${p.title || "Untitled"}”? It moves to the trash, so you can still restore it from Pages in the dashboard.`)) return;
+    if (!(await CS.confirm(`Delete “${p.title || "Untitled"}”? It moves to the trash, so you can still restore it from Pages in the dashboard.`))) return;
     try {
         const coll = p.restBase || (p.id === S.boot.postId ? CS.restColl() : "pages");
         const res = await CS.api(`/wp-json/wp/v2/${encodeURIComponent(coll)}/${p.id}`, { method: "DELETE" });

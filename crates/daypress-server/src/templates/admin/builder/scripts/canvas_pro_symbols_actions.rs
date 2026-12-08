@@ -60,7 +60,7 @@ pub const JS_CANVAS_PRO_SYMBOLS_ACTIONS: &str = r###"
         }
         const defaultName = (targetNode.data && (targetNode.data._name || targetNode.data.label || targetNode.data.title))
             || `${targetNode.type} Symbol (${targetNode.id})`;
-        const symbolTitle = window.prompt("Name for this Synced Global Symbol:", defaultName);
+        const symbolTitle = await window.dayPrompt("Name for this Synced Global Symbol:", defaultName);
         if (!symbolTitle || !symbolTitle.trim()) return;
 
         const clonedNode = JSON.parse(JSON.stringify(targetNode));

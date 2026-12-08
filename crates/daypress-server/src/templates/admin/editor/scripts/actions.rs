@@ -94,7 +94,7 @@ pub fn render_actions_script(
             }}
 
             async function trashPost() {{
-                if (!activePostId || !confirm('Are you sure you want to permanently delete this {type_singular}?')) return;
+                if (!activePostId || !(await dayConfirm('Are you sure you want to permanently delete this {type_singular}?', {{ danger: true, okText: 'Delete' }}))) return;
                 try {{
                     const res = await fetch('/wp-json/wp/v2/posts/' + activePostId, {{ method: 'DELETE' }});
                     if (res.ok) {{

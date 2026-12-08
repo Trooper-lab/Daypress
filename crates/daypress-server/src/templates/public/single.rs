@@ -192,7 +192,10 @@ pub fn render_single_post(
 
     let parsed_layout = layout_json
         .and_then(|s| serde_json::from_str::<DaypressLayout>(s).ok())
-        .filter(|l| !l.root.children.is_empty() || matches!(l.root.kind, daypress_ast::NodeKind::Canvas { .. }))
+        .filter(|l| {
+            !l.root.children.is_empty()
+                || matches!(l.root.kind, daypress_ast::NodeKind::Canvas { .. })
+        })
         .filter(|l| !is_blocks_mode || is_blocks_compatible_layout(l));
 
     let ast_rendered = parsed_layout
@@ -200,14 +203,12 @@ pub fn render_single_post(
         .map(daypress_ast::render_layout_to_html)
         .filter(|h| !h.trim().is_empty());
 
-    let gb_fallback_layout = if is_blocks_mode
-        && ast_rendered.is_none()
-        && post.content.rendered.contains("<!-- wp:")
-    {
-        daypress_ast::transpile_gutenberg_content(&post.content.rendered).ok()
-    } else {
-        None
-    };
+    let gb_fallback_layout =
+        if is_blocks_mode && ast_rendered.is_none() && post.content.rendered.contains("<!-- wp:") {
+            daypress_ast::transpile_gutenberg_content(&post.content.rendered).ok()
+        } else {
+            None
+        };
 
     let layout_scoped_css = parsed_layout
         .as_ref()

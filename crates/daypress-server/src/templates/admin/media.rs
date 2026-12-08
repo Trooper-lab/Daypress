@@ -625,7 +625,7 @@ pub fn render_media_view(
                     showToast('Select at least one media asset first', true);
                     return;
                 }}
-                if (!confirm('Permanently delete ' + ids.length + ' selected media asset(s)?')) return;
+                if (!(await dayConfirm('Permanently delete ' + ids.length + ' selected media asset(s)?', {{ danger: true, okText: 'Delete' }}))) return;
                 let deleted = 0;
                 for (const id of ids) {{
                     try {{
@@ -711,7 +711,7 @@ pub fn render_media_view(
             }}
 
             async function deleteMediaFolder(folderId, folderName) {{
-                if (!confirm('Delete virtual folder "' + folderName + '"? Assets inside will move to Uncategorized.')) return;
+                if (!(await dayConfirm('Delete virtual folder "' + folderName + '"? Assets inside will move to Uncategorized.', {{ danger: true, okText: 'Delete' }}))) return;
                 try {{
                     const res = await fetch('/wp-json/daypress/v1/media/folders/' + folderId, {{
                         method: 'DELETE'
@@ -822,7 +822,7 @@ pub fn render_media_view(
             async function bulkDeleteUnusedMedia() {{
                 if (!unusedMediaIds || unusedMediaIds.size === 0) return;
                 const ids = Array.from(unusedMediaIds);
-                if (!confirm('Permanently delete ' + ids.length + ' unused media asset(s)?')) return;
+                if (!(await dayConfirm('Permanently delete ' + ids.length + ' unused media asset(s)?', {{ danger: true, okText: 'Delete' }}))) return;
                 let deleted = 0;
                 for (const id of ids) {{
                     try {{
@@ -1070,7 +1070,7 @@ pub fn render_media_view(
             }}
 
             async function deleteMedia(id) {{
-                if (!confirm('Are you sure you want to permanently delete this media file?')) return;
+                if (!(await dayConfirm('Are you sure you want to permanently delete this media file?', {{ danger: true, okText: 'Delete' }}))) return;
                 try {{
                     const res = await fetch('/wp-json/wp/v2/media/' + id, {{
                         method: 'DELETE'

@@ -49,7 +49,7 @@ pub const JS_NAVIGATOR_CONTEXT_MENU: &str = r###"
             menu.style.left = Math.min(clientX, Math.max(8, window.innerWidth - rect.width - 10)) + "px";
             menu.style.top = Math.min(clientY, Math.max(8, window.innerHeight - rect.height - 10)) + "px";
             menu.querySelectorAll(".dp-ctx-item").forEach(btn => {
-                btn.onclick = (e) => {
+                btn.onclick = async (e) => {
                     e.stopPropagation();
                     if (btn.disabled) return;
                     const act = btn.dataset.act;
@@ -142,7 +142,7 @@ pub const JS_NAVIGATOR_CONTEXT_MENU: &str = r###"
         menu.style.top = Math.min(clientY, maxTop) + "px";
 
         menu.querySelectorAll(".dp-ctx-item").forEach(btn => {
-            btn.onclick = (e) => {
+            btn.onclick = async (e) => {
                 e.stopPropagation();
                 if (btn.disabled) return;
                 const act = btn.dataset.act;
@@ -169,7 +169,7 @@ pub const JS_NAVIGATOR_CONTEXT_MENU: &str = r###"
                     if (labelEl && window.enterInlineRename) {
                         window.enterInlineRename(labelEl, node);
                     } else {
-                        const nextName = prompt("Layer name:", displayName);
+                        const nextName = await window.dayPrompt("Layer name:", displayName);
                         if (nextName !== null) {
                             if (!node.data) node.data = {};
                             node.data._name = nextName.trim() || node.type;

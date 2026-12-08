@@ -213,7 +213,7 @@ pub const JS_MODALS: &str = r###"
                     modal.classList.remove("open");
                     if (window.showToast) window.showToast("AST recompiled successfully");
                 } catch(e) {
-                    alert("Invalid JSON: " + e.message);
+                    if (window.showToast) window.showToast("Invalid JSON: " + e.message, "error");
                 }
             };
         }
@@ -365,23 +365,31 @@ pub const JS_MODALS: &str = r###"
     }
     window.cherryPickRevisionNode = cherryPickRevisionNode;
 
+    let toastTimer = null;
     function showToast(msg) {
-        const toast = document.getElementById("daystudio-toast");
-        const text = document.getElementById("toast-text");
+        const toast = document.getElementById("daystudio-toast"), text = document.getElementById("toast-text");
         if (!toast || !text) return;
-        text.textContent = msg;
-        toast.classList.add("show");
-        setTimeout(() => toast.classList.remove("show"), 2600);
+        text.textContent = msg; toast.classList.add("show");
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove("show"), 2800);
     }
     window.showToast = showToast;
-
+    window.dayPrompt = (message, defaultValue = "") => new Promise((resolve) => {
+        const old = document.getElementById("daystudio-toast-prompt"); if (old) old.remove();
+        const box = document.createElement("div"); box.id = "daystudio-toast-prompt";
+        box.style.cssText = "position:fixed;bottom:24px;right:24px;width:min(360px,calc(100vw-32px));padding:14px 16px;background:var(--day-surface,#1a1c1f);color:var(--day-ink,#efe9de);border:1px solid var(--day-rule,#393836);border-radius:6px;box-shadow:0 14px 36px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:10px;z-index:10050;font:13px/1.4 var(--day-font-sans,sans-serif)";
+        box.innerHTML = `<div></div><input type="text" style="width:100%;padding:6px 9px;background:var(--day-chassis-subtle,#111214);color:inherit;border:1px solid var(--day-rule,#393836);border-radius:4px;box-sizing:border-box;" /><div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="cad-btn secondary" data-c>Cancel</button><button type="button" class="cad-btn primary" data-ok>OK</button></div>`;
+        box.firstChild.textContent = String(message || "");
+        const inp = box.querySelector("input"); inp.value = String(defaultValue || "");
+        const done = (v) => { document.removeEventListener("keydown", onKey); box.remove(); resolve(v); };
+        const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); done(null); } else if (e.key === "Enter") { e.preventDefault(); done(inp.value); } };
+        box.querySelector("[data-c]").onclick = () => done(null); box.querySelector("[data-ok]").onclick = () => done(inp.value);
+        document.body.appendChild(box); document.addEventListener("keydown", onKey);
+        setTimeout(() => { inp.focus(); inp.select(); }, 10);
+    });
     document.addEventListener("DOMContentLoaded", () => {
         initModals();
-        // Initial render
-        setTimeout(() => {
-            if (window.renderCanvas) window.renderCanvas();
-            if (window.renderInspector) window.renderInspector();
-        }, 80);
+        setTimeout(() => { if (window.renderCanvas) window.renderCanvas(); if (window.renderInspector) window.renderInspector(); }, 80);
     });
 })();
 "###;

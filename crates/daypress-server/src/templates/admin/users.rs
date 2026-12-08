@@ -127,7 +127,7 @@ pub fn render_users_view(settings: &DaypressSettingsResponse, users: &[UserListI
             }}
 
             async function deleteUser(id, username) {{
-                if (!confirm('Are you sure you want to delete user ' + username + '? Any authored posts will be reassigned to the administrator.')) {{
+                if (!(await dayConfirm('Are you sure you want to delete user ' + username + '? Any authored posts will be reassigned to the administrator.', {{ danger: true, okText: 'Delete' }}))) {{
                     return;
                 }}
                 try {{
@@ -142,10 +142,10 @@ pub fn render_users_view(settings: &DaypressSettingsResponse, users: &[UserListI
                         showToast('✓ User ' + username + ' deleted successfully');
                     }} else {{
                         const data = await res.json();
-                        alert('Failed to delete user: ' + (data.message || JSON.stringify(data)));
+                        showToast('Failed to delete user: ' + (data.message || JSON.stringify(data)), true);
                     }}
                 }} catch (e) {{
-                    alert('Network error: ' + e);
+                    showToast('Network error: ' + e, true);
                 }}
             }}
         </script>
@@ -279,10 +279,10 @@ pub fn render_user_new_view(settings: &DaypressSettingsResponse) -> String {
                     if (res.ok) {
                         window.location.href = '/d-admin/users';
                     } else {
-                        alert('Error creating user: ' + (data.message || JSON.stringify(data)));
+                        showToast('Error creating user: ' + (data.message || JSON.stringify(data)), true);
                     }
                 } catch (err) {
-                    alert('Network error: ' + err);
+                    showToast('Network error: ' + err, true);
                 } finally {
                     btn.disabled = false;
                     btn.textContent = 'Add New User';
@@ -1185,7 +1185,7 @@ pub fn render_profile_view(
             }}
 
             async function revokeAllAppPasswords() {{
-                if (!confirm('Revoke all application passwords for this user?')) return;
+                if (!(await dayConfirm('Revoke all application passwords for this user?', {{ danger: true, okText: 'Revoke' }}))) return;
                 try {{
                     const res = await fetch('/wp-json/wp/v2/users/' + profileUserId + '/application-passwords', {{
                         method: 'DELETE',
@@ -1380,7 +1380,7 @@ pub fn render_profile_view(
             }}
 
             async function regenerateRecoveryCodes() {{
-                if (!confirm('Generate 8 new backup recovery codes? Any previous unused recovery codes will be invalidated immediately.')) return;
+                if (!(await dayConfirm('Generate 8 new backup recovery codes? Any previous unused recovery codes will be invalidated immediately.', {{ okText: 'Generate' }}))) return;
                 try {{
                     const res = await fetch('/wp-json/daypress/v1/users/' + profileUserId + '/2fa/recovery-codes', {{
                         method: 'POST',
@@ -1401,7 +1401,7 @@ pub fn render_profile_view(
             }}
 
             async function disableTwoFactor() {{
-                if (!confirm('Disable Two-Factor Authentication for this account?')) return;
+                if (!(await dayConfirm('Disable Two-Factor Authentication for this account?', {{ danger: true, okText: 'Disable' }}))) return;
                 try {{
                     const res = await fetch('/wp-json/daypress/v1/users/' + profileUserId + '/2fa/disable', {{
                         method: 'POST',

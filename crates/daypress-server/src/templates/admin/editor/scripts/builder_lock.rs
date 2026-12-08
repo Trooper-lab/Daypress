@@ -6,16 +6,64 @@ pub fn render_builder_lock_script(has_visual_layout: bool) -> String {
             let isVisualLocked = {has_visual_layout};
             let currentEditorMode = (document.getElementById('postForm')?.getAttribute('data-editor-mode')) || (isVisualLocked ? 'daystudio' : 'blocks');
 
-            function switchToVisualBuilder() {{
+            async function switchToVisualBuilder(targetMode) {{
+                const mode = targetMode || (currentEditorMode === 'canvas' ? 'canvas' : 'daystudio');
+                const isCanvas = mode === 'canvas';
+                const destPrefix = isCanvas ? '/d-admin/canvas?post=' : '/d-admin/builder?post=';
                 if (activePostId && activePostId.length > 0) {{
-                    window.location.href = (currentEditorMode === 'canvas' ? '/d-admin/canvas?post=' : '/d-admin/builder?post=') + activePostId;
-                }} else {{
-                    alert('Please save this post first so we can initialize your visual layout.');
+                    if (isCanvas && currentEditorMode !== 'canvas') {{
+                        try {{
+                            await fetch('/wp-json/wp/v2/posts/' + activePostId, {{
+                                method: 'PUT',
+                                headers: {{ 'Content-Type': 'application/json' }},
+                                credentials: 'same-origin',
+                                body: JSON.stringify({{ editor_mode: 'canvas' }})
+                            }});
+                        }} catch (_) {{}}
+                    }}
+                    window.location.href = destPrefix + activePostId;
+                    return;
+                }}
+                const formEl = document.getElementById('postForm');
+                const pt = (formEl && formEl.getAttribute('data-post-type')) || 'page';
+                const titleVal = (titleInput && titleInput.value.trim()) || (isCanvas ? 'New Canvas Page' : 'New Studio Page');
+                const tplEl = document.getElementById('page_template') || document.getElementById('page-template-select');
+                const template = tplEl ? tplEl.value : 'default';
+                const btn = document.getElementById(isCanvas ? 'btnEditCanvasBuilder' : 'btnEditVisualBuilder');
+                if (btn) {{ btn.disabled = true; btn.textContent = 'Opening...'; }}
+                try {{
+                    const endpoint = pt === 'page' ? '/wp-json/wp/v2/pages' : '/wp-json/wp/v2/posts';
+                    const res = await fetch(endpoint, {{
+                        method: 'POST',
+                        headers: {{ 'Content-Type': 'application/json' }},
+                        credentials: 'same-origin',
+                        body: JSON.stringify({{
+                            title: titleVal,
+                            type: pt,
+                            status: 'draft',
+                            content: '',
+                            template: template,
+                            editor_mode: mode
+                        }})
+                    }});
+                    if (!res.ok) {{
+                        showToast('Could not create draft before opening builder', true);
+                        if (btn) {{ btn.disabled = false; btn.textContent = isCanvas ? 'Edit with DayCanvas' : 'Edit with DayStudio'; }}
+                        return;
+                    }}
+                    const created = await res.json();
+                    if (created && created.id) {{
+                        isDirty = false;
+                        window.location.href = destPrefix + created.id;
+                    }}
+                }} catch (e) {{
+                    showToast('Network error: ' + e, true);
+                    if (btn) {{ btn.disabled = false; btn.textContent = isCanvas ? 'Edit with DayCanvas' : 'Edit with DayStudio'; }}
                 }}
             }}
 
             async function confirmSwitchToBlocks() {{
-                if (!confirm("Switch this page to the Block Editor?\n\nIts visual layout will be converted into Gutenberg blocks so edits here become authoritative on the live site.")) {{
+                if (!(await dayConfirm("Switch this page to the Block Editor?\n\nIts visual layout will be converted into Gutenberg blocks so edits here become authoritative on the live site.", {{ okText: 'Switch' }}))) {{
                     return;
                 }}
                 if (!activePostId) return;

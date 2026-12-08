@@ -701,7 +701,7 @@ pub fn render_content_model_page(
     }}
 
     async function deleteCpt(slug) {{
-        if (!confirm('Remove custom post type "' + slug + '" from the registry?')) return;
+        if (!(await dayConfirm('Remove custom post type "' + slug + '" from the registry?', {{ danger: true, okText: 'Remove' }}))) return;
         const res = await fetch('/wp-json/daypress/v1/content-types/' + encodeURIComponent(slug), {{ method: 'DELETE' }});
         if (res.ok) {{ showToast('Deleted ' + slug); window.location.reload(); }}
         else {{ showToast('Failed to delete ' + slug, true); }}
@@ -749,7 +749,7 @@ pub fn render_content_model_page(
     }}
 
     async function deleteTax(slug) {{
-        if (!confirm('Remove custom taxonomy "' + slug + '"?')) return;
+        if (!(await dayConfirm('Remove custom taxonomy "' + slug + '"?', {{ danger: true, okText: 'Remove' }}))) return;
         const res = await fetch('/wp-json/daypress/v1/custom-taxonomies/' + encodeURIComponent(slug), {{ method: 'DELETE' }});
         if (res.ok) {{ showToast('Deleted ' + slug); window.location.reload(); }}
         else {{ showToast('Failed to delete ' + slug, true); }}
@@ -889,7 +889,7 @@ pub fn render_content_model_page(
     }}
 
     async function deleteFieldGroup(key) {{
-        if (!confirm('Delete field group "' + key + '"?')) return;
+        if (!(await dayConfirm('Delete field group "' + key + '"?', {{ danger: true, okText: 'Delete' }}))) return;
         const res = await fetch('/wp-json/daypress/v1/field-groups/' + encodeURIComponent(key), {{ method: 'DELETE' }});
         if (res.ok) {{ showToast('Deleted field group'); window.location.reload(); }}
         else {{ showToast('Failed to delete field group', true); }}

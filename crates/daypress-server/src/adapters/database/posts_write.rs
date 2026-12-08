@@ -349,11 +349,7 @@ impl Database {
             );
         }
 
-        if let Some(mode) = req
-            .editor_mode
-            .as_deref()
-            .and_then(normalize_editor_mode)
-        {
+        if let Some(mode) = req.editor_mode.as_deref().and_then(normalize_editor_mode) {
             let _ = Self::upsert_editor_mode_with_conn(&conn, id, mode);
         }
 
@@ -802,11 +798,7 @@ impl Database {
             }
         }
 
-        if let Some(mode) = req
-            .editor_mode
-            .as_deref()
-            .and_then(normalize_editor_mode)
-        {
+        if let Some(mode) = req.editor_mode.as_deref().and_then(normalize_editor_mode) {
             let _ = Self::upsert_editor_mode_with_conn(&tx, id, mode);
         }
 
@@ -814,7 +806,10 @@ impl Database {
         if let Some(ref content) = req.content {
             if effective_editor_mode == "blocks" {
                 if content.trim().is_empty() {
-                    let _ = tx.execute("UPDATE posts SET layout_json = NULL WHERE ID = ?1", params![id]);
+                    let _ = tx.execute(
+                        "UPDATE posts SET layout_json = NULL WHERE ID = ?1",
+                        params![id],
+                    );
                     let _ = tx.execute(
                         "DELETE FROM postmeta WHERE post_id = ?1 AND meta_key = '_daypress_layout'",
                         params![id],

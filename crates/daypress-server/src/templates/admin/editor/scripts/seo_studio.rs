@@ -9,7 +9,14 @@ pub fn render_seo_script(type_singular: &str) -> String {
                 const customSeoTitle = seoTitleEl ? seoTitleEl.value.trim() : '';
                 const displayTitle = customSeoTitle || (rawTitle + ' – ' + siteTitle);
                 const slug = slugInput.value || 'slug';
-                const textSource = currentMode === 'visual' ? (visualEditor.innerText || '') : contentArea.value.replace(/<[^>]*>/g, ' ');
+                const stripSeoMarkup = (raw) => String(raw || '')
+                    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, ' ')
+                    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, ' ')
+                    .replace(/<!--[\s\S]*?-->/g, ' ')
+                    .replace(/<[^>]*>/g, ' ')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+                const textSource = (!isVisualLocked && currentMode === 'visual') ? (visualEditor.innerText || '') : stripSeoMarkup(contentArea.value);
                 const seoDescEl = document.getElementById('seo_description');
                 const customSeoDesc = seoDescEl ? seoDescEl.value.trim() : '';
                 const excerpt = customSeoDesc || document.getElementById('excerpt').value || (textSource ? textSource.substring(0, 155) + '...' : 'No meta description provided...');

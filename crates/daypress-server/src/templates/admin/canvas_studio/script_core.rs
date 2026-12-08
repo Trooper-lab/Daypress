@@ -345,6 +345,25 @@ CS.toast = (msg) => {
     t.textContent = msg; t.classList.add("is-on");
     clearTimeout(CS._toastT); CS._toastT = setTimeout(() => t.classList.remove("is-on"), 2600);
 };
+function csToastDialog(mode, msg, defVal) {
+    return new Promise((resolve) => {
+        const prev = CS.$("#cs-toast-dlg"); if (prev) prev.remove();
+        const isPrompt = mode === "prompt", box = document.createElement("div");
+        box.id = "cs-toast-dlg";
+        box.style.cssText = "position:fixed;bottom:24px;right:24px;width:min(360px,calc(100vw-32px));padding:14px 16px;background:var(--cs-pop,#2b2b2e);color:var(--cs-ink,#f4f4f5);border:1px solid var(--cs-line,#414145);border-radius:10px;box-shadow:0 16px 48px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:10px;z-index:200;font:13px/1.45 -apple-system,BlinkMacSystemFont,sans-serif";
+        box.innerHTML = `<div></div>${isPrompt ? '<input type="text" style="width:100%;padding:6px 9px;background:var(--cs-field,#3b3b3f);color:inherit;border:1px solid var(--cs-line,#414145);border-radius:6px;box-sizing:border-box;" />' : ""}<div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="cs-btn" data-c>Cancel</button><button type="button" class="cs-btn" style="background:#fff;color:#111" data-ok>${isPrompt ? "OK" : "Confirm"}</button></div>`;
+        box.firstChild.textContent = String(msg || "");
+        const inp = box.querySelector("input"); if (inp) inp.value = String(defVal || "");
+        const done = (v) => { document.removeEventListener("keydown", onKey); box.remove(); resolve(v); };
+        const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); done(isPrompt ? null : false); } else if (e.key === "Enter") { e.preventDefault(); done(isPrompt ? inp.value : true); } };
+        box.querySelector("[data-c]").onclick = () => done(isPrompt ? null : false);
+        box.querySelector("[data-ok]").onclick = () => done(isPrompt ? inp.value : true);
+        document.body.appendChild(box); document.addEventListener("keydown", onKey);
+        setTimeout(() => { if (inp) { inp.focus(); inp.select(); } else box.querySelector("[data-ok]").focus(); }, 10);
+    });
+}
+CS.confirm = (msg) => csToastDialog("confirm", msg);
+CS.prompt = (msg, defVal) => csToastDialog("prompt", msg, defVal);
 
 initLayout();
 })();

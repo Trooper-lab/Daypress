@@ -218,11 +218,8 @@ impl Database {
 
         let restored_layout = Self::read_raw_layout_with_conn(&tx, post_id);
         let has_legacy = Self::has_legacy_builder_meta_with_conn(&tx, post_id);
-        let restored_mode = super::post_ast::infer_editor_mode(
-            restored_layout.as_deref(),
-            &content,
-            has_legacy,
-        );
+        let restored_mode =
+            super::post_ast::infer_editor_mode(restored_layout.as_deref(), &content, has_legacy);
         let _ = Self::upsert_editor_mode_with_conn(&tx, post_id, restored_mode);
 
         // Snapshot restored state as latest revision

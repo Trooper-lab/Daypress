@@ -320,6 +320,30 @@ pub fn render_posts_view_with_matrix(
     } else {
         ""
     };
+    let add_new_control = if is_page {
+        format!(
+            r##"<span class="dp-split-action" id="addNewPageSplit" style="position: relative; display: inline-flex; align-items: stretch; vertical-align: middle;">
+                    <a href="{add_new_url}" class="page-title-action" style="margin-left: 0; border-top-right-radius: 0; border-bottom-right-radius: 0;">Add New Page</a>
+                    <button type="button" id="addNewPageMenuBtn" class="page-title-action" aria-haspopup="menu" aria-expanded="false" aria-label="Choose editor for new page" onclick="toggleAddNewPageMenu(event)" style="margin-left: -1px; padding: 4px 8px; border-top-left-radius: 0; border-bottom-left-radius: 0; display: inline-flex; align-items: center;">&#9662;</button>
+                    <div id="addNewPageMenu" role="menu" style="display: none; position: absolute; top: calc(100% + 4px); left: 0; min-width: 240px; background: var(--paper-raised); border: 1px solid var(--rule-strong); border-radius: 6px; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14); padding: 6px; z-index: 60;">
+                        <a href="{add_new_url}" role="menuitem" style="display: block; padding: 8px 10px; border-radius: 4px; text-decoration: none; color: var(--ink);">
+                            <div style="font-size: 13px; font-weight: 600;">Block Editor</div>
+                            <div style="font-size: 11.5px; color: var(--ink-muted);">Standard WordPress blocks &amp; copy</div>
+                        </a>
+                        <button type="button" role="menuitem" onclick="createNewVisualPage('daystudio')" style="display: block; width: 100%; text-align: left; background: none; border: none; padding: 8px 10px; border-radius: 4px; cursor: pointer; color: var(--ink);">
+                            <div style="font-size: 13px; font-weight: 600; color: var(--press);">DayStudio</div>
+                            <div style="font-size: 11.5px; color: var(--ink-muted);">Responsive Flow sections &amp; grids</div>
+                        </button>
+                        <button type="button" role="menuitem" onclick="createNewVisualPage('canvas')" style="display: block; width: 100%; text-align: left; background: none; border: none; padding: 8px 10px; border-radius: 4px; cursor: pointer; color: var(--ink);">
+                            <div style="font-size: 13px; font-weight: 600; color: var(--oxide);">DayCanvas</div>
+                            <div style="font-size: 11.5px; color: var(--ink-muted);">Freeform artboard &amp; interactive design</div>
+                        </button>
+                    </div>
+                </span>"##
+        )
+    } else {
+        format!(r#"<a href="{add_new_url}" class="page-title-action">Add New {singular}</a>"#)
+    };
 
     let body = format!(
         r##"
@@ -347,7 +371,7 @@ pub fn render_posts_view_with_matrix(
         <div class="page-header">
             <div>
                 <h1 class="page-title">{post_type_label}</h1>
-                <a href="{add_new_url}" class="page-title-action">Add New {singular}</a>
+                {add_new_control}
                 {header_footer_btn}
             </div>
         </div>
@@ -687,6 +711,63 @@ pub fn render_posts_view_with_matrix(
                 }}
             }}
 
+            function toggleAddNewPageMenu(e) {{
+                if (e) e.stopPropagation();
+                const menu = document.getElementById('addNewPageMenu');
+                const btn = document.getElementById('addNewPageMenuBtn');
+                if (!menu) return;
+                const open = menu.style.display === 'block';
+                menu.style.display = open ? 'none' : 'block';
+                if (btn) btn.setAttribute('aria-expanded', open ? 'false' : 'true');
+            }}
+
+            async function createNewVisualPage(mode) {{
+                const menu = document.getElementById('addNewPageMenu');
+                if (menu) menu.style.display = 'none';
+                const isCanvas = mode === 'canvas';
+                try {{
+                    const res = await fetch('/wp-json/wp/v2/pages', {{
+                        method: 'POST',
+                        headers: {{ 'Content-Type': 'application/json' }},
+                        credentials: 'same-origin',
+                        body: JSON.stringify({{
+                            title: isCanvas ? 'New Canvas Page' : 'New Studio Page',
+                            status: 'draft',
+                            content: '',
+                            editor_mode: isCanvas ? 'canvas' : 'daystudio'
+                        }})
+                    }});
+                    if (!res.ok) {{
+                        showToast('Failed to create page', true);
+                        return;
+                    }}
+                    const created = await res.json();
+                    if (created && created.id) {{
+                        window.location.href = (isCanvas ? '/d-admin/canvas?post=' : '/d-admin/builder?post=') + created.id;
+                    }}
+                }} catch (err) {{
+                    showToast('Network error: ' + err, true);
+                }}
+            }}
+
+            document.addEventListener('click', (e) => {{
+                const wrap = document.getElementById('addNewPageSplit');
+                const menu = document.getElementById('addNewPageMenu');
+                const btn = document.getElementById('addNewPageMenuBtn');
+                if (menu && menu.style.display === 'block' && wrap && !wrap.contains(e.target)) {{
+                    menu.style.display = 'none';
+                    if (btn) btn.setAttribute('aria-expanded', 'false');
+                }}
+            }});
+            document.addEventListener('keydown', (e) => {{
+                if (e.key === 'Escape') {{
+                    const menu = document.getElementById('addNewPageMenu');
+                    const btn = document.getElementById('addNewPageMenuBtn');
+                    if (menu) menu.style.display = 'none';
+                    if (btn) btn.setAttribute('aria-expanded', 'false');
+                }}
+            }});
+
             async function duplicatePostRow(id) {{
                 showToast('Cloning #' + id + ' (AST layout, metadata & terms)...');
                 try {{
@@ -739,7 +820,7 @@ pub fn render_posts_view_with_matrix(
             }}
 
             async function deletePost(id) {{
-                if (!confirm('Permanently delete #' + id + '?')) return;
+                if (!(await dayConfirm('Permanently delete #' + id + '?', {{ danger: true, okText: 'Delete' }}))) return;
                 const res = await fetch('/wp-json/wp/v2/posts/' + id + '?force=true', {{ method: 'DELETE' }});
                 if (res.ok) {{
                     showToast('Permanently deleted');
@@ -751,7 +832,7 @@ pub fn render_posts_view_with_matrix(
             }}
 
             async function emptyTrashForPostType() {{
-                if (!confirm('Permanently delete all items in Trash? This action cannot be undone.')) return;
+                if (!(await dayConfirm('Permanently delete all items in Trash? This action cannot be undone.', {{ danger: true, okText: 'Empty Trash' }}))) return;
                 try {{
                     const res = await fetch('/wp-json/daypress/v1/posts/empty-trash', {{
                         method: 'POST',
@@ -857,7 +938,7 @@ pub fn render_posts_view_with_matrix(
                     openBulkEditDrawer(checked);
                     return;
                 }}
-                if (action === 'delete' && !confirm('Permanently delete ' + checked.length + ' item(s)?')) {{
+                if (action === 'delete' && !(await dayConfirm('Permanently delete ' + checked.length + ' item(s)?', {{ danger: true, okText: 'Delete' }}))) {{
                     return;
                 }}
 
@@ -1069,8 +1150,7 @@ pub fn render_posts_view_with_matrix(
         post_type_slug = escape_html(post_type),
         header_footer_btn = header_footer_btn,
         fourth_col_header = fourth_col_header,
-        add_new_url = add_new_url,
-        singular = singular,
+        add_new_control = add_new_control,
         plural_lower = post_type_label.to_lowercase(),
         count = all_non_trash_count,
         pub_count = pub_count,
