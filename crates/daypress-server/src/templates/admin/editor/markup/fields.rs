@@ -1,7 +1,47 @@
 //! Field widgets for the post editor: SEO defaults, parent page options, categories, featured image.
 
+use super::shell::{render_seo_card, SeoCardParams};
 use crate::models::{DaypressCategoryResponse, DaypressMediaResponse, DaypressPostResponse};
 use crate::templates::utils::escape_html;
+
+pub(super) fn build_seo_card(
+    existing: Option<&DaypressPostResponse>,
+    is_page: bool,
+    type_singular: &str,
+    site_title: &str,
+    initial_title: &str,
+    initial_slug: &str,
+    initial_excerpt: &str,
+) -> String {
+    let (
+        initial_seo_title,
+        initial_seo_desc,
+        initial_seo_kw,
+        initial_seo_canonical,
+        initial_seo_og_img,
+        initial_seo_noindex,
+        initial_seo_schema,
+    ) = initial_seo_fields(existing, is_page);
+    let sel = |a: &str, b: &str| if a == b { "selected" } else { "" };
+    render_seo_card(&SeoCardParams {
+        type_singular,
+        site_title,
+        initial_title,
+        initial_slug,
+        initial_excerpt,
+        initial_seo_title: &initial_seo_title,
+        initial_seo_desc: &initial_seo_desc,
+        initial_seo_kw: &initial_seo_kw,
+        initial_seo_canonical: &initial_seo_canonical,
+        initial_seo_og_img: &initial_seo_og_img,
+        seo_noindex_checked: if initial_seo_noindex { "checked" } else { "" },
+        schema_art_sel: sel(&initial_seo_schema, "Article"),
+        schema_web_sel: sel(&initial_seo_schema, "WebPage"),
+        schema_faq_sel: sel(&initial_seo_schema, "FAQPage"),
+        schema_prod_sel: sel(&initial_seo_schema, "Product"),
+        schema_loc_sel: sel(&initial_seo_schema, "LocalBusiness"),
+    })
+}
 
 /// Initial SEO studio values (title, description, keyphrase, canonical, OG image, noindex, schema).
 pub(super) fn initial_seo_fields(

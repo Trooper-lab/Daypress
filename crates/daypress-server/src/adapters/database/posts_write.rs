@@ -349,13 +349,28 @@ impl Database {
             );
         }
 
-        // Synchronize AST layout from post content (Gutenberg, Elementor, Divi)
-        let _ = super::post_ast::synchronize_post_ast_layout(
-            &conn,
-            id,
-            &req.content,
-            req.meta.as_ref(),
-        );
+        if let Some(mode) = req
+            .editor_mode
+            .as_deref()
+            .and_then(normalize_editor_mode)
+        {
+            let _ = Self::upsert_editor_mode_with_conn(&conn, id, mode);
+        }
+
+        // Synchronize AST layout from post content (Gutenberg, Elementor, Divi) only for blocks-mode creation
+        let effective_create_mode = req
+            .editor_mode
+            .as_deref()
+            .and_then(normalize_editor_mode)
+            .unwrap_or("blocks");
+        if effective_create_mode == "blocks" {
+            let _ = super::post_ast::synchronize_post_ast_layout(
+                &conn,
+                id,
+                &req.content,
+                req.meta.as_ref(),
+            );
+        }
         Self::sync_post_fts_row(&conn, id);
 
         drop(conn);
@@ -401,6 +416,27 @@ impl Database {
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .ok();
+
+        let pre_update_raw_layout = Self::read_raw_layout_with_conn(&tx, id);
+        let pre_update_content: String = tx
+            .query_row(
+                "SELECT COALESCE(post_content, '') FROM posts WHERE ID = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .unwrap_or_default();
+        let effective_editor_mode = req
+            .editor_mode
+            .as_deref()
+            .and_then(normalize_editor_mode)
+            .unwrap_or_else(|| {
+                Self::resolve_editor_mode_with_conn(
+                    &tx,
+                    id,
+                    pre_update_raw_layout.as_deref(),
+                    &pre_update_content,
+                )
+            });
 
         let revision_candidate =
             req.title.is_some() || req.content.is_some() || req.excerpt.is_some();
@@ -589,6 +625,47 @@ impl Database {
                     params![id, tpl],
                 );
             }
+            if let Some(raw_layout) = Self::read_raw_layout_with_conn(&tx, id) {
+                if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw_layout) {
+                    if let Some(root_obj) = val.get_mut("root").and_then(|v| v.as_object_mut()) {
+                        let trimmed_tpl = tpl.trim();
+                        if trimmed_tpl.is_empty() || trimmed_tpl == "default" {
+                            if let Some(data_obj) =
+                                root_obj.get_mut("data").and_then(|d| d.as_object_mut())
+                            {
+                                data_obj.remove("page_template");
+                            }
+                        } else {
+                            let data_val = root_obj
+                                .entry("data")
+                                .or_insert_with(|| serde_json::json!({}));
+                            if !data_val.is_object() {
+                                *data_val = serde_json::json!({});
+                            }
+                            if let Some(data_obj) = data_val.as_object_mut() {
+                                data_obj.insert(
+                                    "page_template".to_string(),
+                                    serde_json::Value::String(trimmed_tpl.to_string()),
+                                );
+                            }
+                        }
+                        if let Ok(synced_json) = serde_json::to_string(&val) {
+                            let _ = tx.execute(
+                                "UPDATE posts SET layout_json = ?1 WHERE ID = ?2",
+                                params![synced_json, id],
+                            );
+                            let _ = tx.execute(
+                                "DELETE FROM postmeta WHERE post_id = ?1 AND meta_key = '_daypress_layout'",
+                                params![id],
+                            );
+                            let _ = tx.execute(
+                                "INSERT INTO postmeta (post_id, meta_key, meta_value) VALUES (?1, '_daypress_layout', ?2)",
+                                params![id, synced_json],
+                            );
+                        }
+                    }
+                }
+            }
         }
         if let Some(fm) = req.featured_media {
             let _ = tx.execute(
@@ -725,10 +802,32 @@ impl Database {
             }
         }
 
-        // Keep `layout_json` / `_daypress_layout` synchronized when `post_content` is updated from the Post/Block Editor
+        if let Some(mode) = req
+            .editor_mode
+            .as_deref()
+            .and_then(normalize_editor_mode)
+        {
+            let _ = Self::upsert_editor_mode_with_conn(&tx, id, mode);
+        }
+
+        // Keep `layout_json` / `_daypress_layout` synchronized when `post_content` is updated in `"blocks"` mode
         if let Some(ref content) = req.content {
-            let _ =
-                super::post_ast::synchronize_post_ast_layout(&tx, id, content, req.meta.as_ref());
+            if effective_editor_mode == "blocks" {
+                if content.trim().is_empty() {
+                    let _ = tx.execute("UPDATE posts SET layout_json = NULL WHERE ID = ?1", params![id]);
+                    let _ = tx.execute(
+                        "DELETE FROM postmeta WHERE post_id = ?1 AND meta_key = '_daypress_layout'",
+                        params![id],
+                    );
+                } else {
+                    let _ = super::post_ast::synchronize_post_ast_layout(
+                        &tx,
+                        id,
+                        content,
+                        req.meta.as_ref(),
+                    );
+                }
+            }
         }
         Self::sync_post_fts_row(&tx, id);
 

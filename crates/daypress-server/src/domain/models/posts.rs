@@ -76,6 +76,9 @@ pub struct DaypressPostResponse {
     /// Member gate visibility (`"public"`, `"subscribers_only"`, `"members_only"`).
     #[serde(default = "default_member_gate")]
     pub member_gate: String,
+    /// Owning editor workflow (`"blocks"`, `"daystudio"`, `"canvas"`).
+    #[serde(default = "default_editor_mode")]
+    pub editor_mode: String,
 }
 
 impl DaypressPostResponse {
@@ -91,6 +94,19 @@ impl DaypressPostResponse {
 
 pub fn default_member_gate() -> String {
     "public".to_string()
+}
+
+pub fn default_editor_mode() -> String {
+    "blocks".to_string()
+}
+
+pub fn normalize_editor_mode(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "blocks" => Some("blocks"),
+        "daystudio" => Some("daystudio"),
+        "canvas" => Some("canvas"),
+        _ => None,
+    }
 }
 
 pub fn default_post_lang_code() -> String {
@@ -245,6 +261,8 @@ pub struct CreatePostRequest {
     pub member_gate: Option<String>,
     #[serde(default)]
     pub send_newsletter_digest: Option<bool>,
+    #[serde(default)]
+    pub editor_mode: Option<String>,
 }
 
 pub fn default_post_status() -> String {
@@ -319,6 +337,8 @@ pub struct UpdatePostRequest {
     pub member_gate: Option<String>,
     #[serde(default)]
     pub send_newsletter_digest: Option<bool>,
+    #[serde(default)]
+    pub editor_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

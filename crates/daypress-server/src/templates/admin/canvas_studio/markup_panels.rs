@@ -78,6 +78,7 @@ pub const MARKUP_PANELS: &str = r##"
     <div class="cs-proj-row"><span>Protect with a password</span><button class="cs-switch" id="cs-pw-switch" role="switch" aria-checked="false" aria-label="Protect with a password"><i></i></button></div>
     <label class="cs-proj-f" id="cs-pw-field" hidden><span>Password</span><input id="cs-pw" type="text" autocomplete="off" spellcheck="false" placeholder="Visitors type this to see the page"></label>
     <button class="cs-proj-row cs-proj-action" id="cs-page-settings"><span>Page size, background and mobile</span><svg viewBox="0 0 20 20"><path d="m8 5 5 5-5 5" fill="currentColor"/></svg></button>
+    <a class="cs-proj-row cs-proj-action" id="cs-full-settings" href="__CS_FULL_SETTINGS_HREF__"><span>Page Settings (SEO, Header/Footer, i18n)</span><svg viewBox="0 0 20 20"><path d="m8 5 5 5-5 5" fill="currentColor"/></svg></a>
     <button class="cs-proj-row cs-proj-action" id="cs-save-template"><span>Save page as a preset</span><svg viewBox="0 0 20 20"><path d="m8 5 5 5-5 5" fill="currentColor"/></svg></button>
   </div>
   <div class="cs-proj-links">

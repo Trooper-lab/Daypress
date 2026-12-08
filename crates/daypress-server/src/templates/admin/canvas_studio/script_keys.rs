@@ -46,6 +46,10 @@ function typing(e) {
 }
 document.addEventListener("keydown", (e) => {
     const mod = e.metaKey || e.ctrlKey, k = e.key;
+    if (S.handoff) {
+        if (k === "Escape" && CS.openPopName()) CS.openPop(null);
+        return;
+    }
     if (mod && k.toLowerCase() === "s") { e.preventDefault(); if (S.editing) CS.stopEdit(); CS.save(); return; }
     if (S.editing) { if (k === "Escape") { e.preventDefault(); CS.stopEdit(); } return; }
     if (typing(e)) return;
@@ -109,12 +113,19 @@ function start() {
     CS.initDrop();
     window.CSInit.initInspector();
     window.CSInit.initLayers();
+    const dismissMixed = $("[data-dismiss-mixed]");
+    if (dismissMixed) dismissMixed.addEventListener("click", () => { const n = $("#cs-mixed-notice"); if (n) n.hidden = true; });
+    if (S.handoff) {
+        const hb = $("#cs-handoff-banner"); if (hb) hb.hidden = false;
+        const fr = $("#cs-frame"); if (fr) fr.hidden = true;
+        const sn = $("#cs-stack-note"); if (sn) sn.hidden = true;
+    }
     CS.setDirty(false);
     CS.render();
     // Images load after the first layout; redraw the selection once they have a size.
     $("#cs-board").addEventListener("load", () => CS.renderSel(), true);
     if (location.hash === "#menu" || location.hash === "#settings") { history.replaceState(null, "", location.pathname + location.search); CS.openPop("project"); }
-    if (S.fresh) CS.hint("A blank page. Press + at the bottom left to add widgets.");
+    if (S.fresh && !S.handoff) CS.hint("A blank page. Press + at the bottom left to add widgets.");
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();

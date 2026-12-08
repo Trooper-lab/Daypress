@@ -15,6 +15,10 @@ pub fn render_custom_fields_card(existing: Option<&DaypressPostResponse>) -> Str
                 // Filter internal private WordPress / builder metadata
                 if k == "_elementor_data"
                     || k == "_daypress_layout"
+                    || k == "_daypress_editor_mode"
+                    || k == "_daypress_prev_template"
+                    || k == "_np_header_override"
+                    || k == "_np_footer_override"
                     || k == "_wp_page_template"
                     || k == "_thumbnail_id"
                     || k.starts_with("_daypress_seo_")

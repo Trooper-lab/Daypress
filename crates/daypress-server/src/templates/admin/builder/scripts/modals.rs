@@ -140,19 +140,35 @@ pub const JS_MODALS: &str = r###"
 
         if (btnSave) {
             btnSave.onclick = () => {
+                const state = window.DayStudioState;
+                if (state.pageAst && state.pageAst.root) {
+                    if (!state.pageAst.root.data) state.pageAst.root.data = {};
+                    if (!state.pageAst.root.styles) state.pageAst.root.styles = {};
+                }
                 const titleInput = document.getElementById("set-page-title");
                 if (titleInput && titleInput.value.trim()) {
-                    window.DayStudioState.currentContext.title = titleInput.value.trim();
+                    const nextTitle = titleInput.value.trim();
+                    state.currentContext.title = nextTitle;
+                    if (state.pageAst && state.pageAst.root && state.pageAst.root.data) state.pageAst.root.data.title = nextTitle;
                     const lblTitle = document.getElementById("lbl-template-title");
-                    if (lblTitle) lblTitle.textContent = titleInput.value.trim();
+                    if (lblTitle) lblTitle.textContent = nextTitle;
+                }
+                const statusInput = document.getElementById("set-page-status");
+                if (statusInput && state.pageAst && state.pageAst.root && state.pageAst.root.data) {
+                    state.pageAst.root.data.status = statusInput.value;
                 }
                 const bgInput = document.getElementById("set-canvas-bg-text");
                 const artboard = document.getElementById("daystudio-artboard");
                 if (bgInput && artboard) {
-                    artboard.style.backgroundColor = bgInput.value.trim();
+                    const bgVal = bgInput.value.trim();
+                    artboard.style.backgroundColor = bgVal;
+                    if (state.pageAst && state.pageAst.root && state.pageAst.root.styles) state.pageAst.root.styles.background_color = bgVal;
                 }
+                state.pageMetaDirty = true;
                 modal.classList.remove("open");
                 window.markDirty(true);
+                if (window.applyRootBodyStylesToCanvas) window.applyRootBodyStylesToCanvas();
+                if (window.renderInspector) window.renderInspector();
                 if (window.showToast) window.showToast("Page settings updated");
             };
         }

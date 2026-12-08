@@ -447,10 +447,6 @@ pub fn render_admin_shell(
 					<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
 					<span>{nav_daystudio}</span>
 				</a>
-				<a href="/d-admin/canvas" class="nav-item">
-					<svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="1"></rect><rect x="6.5" y="7.5" width="6" height="5"></rect><path d="M14.5 15.5h3"></path></svg>
-					<span>Canvas Studio</span>
-				</a>
 			</div>
 
 			<!-- 6. COMMENTS -->

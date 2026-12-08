@@ -80,7 +80,7 @@ pub fn theme_builder_routes() -> Router<Database> {
 }
 
 pub async fn get_matrix_handler(
-    _auth: crate::auth::AdminUser,
+    _auth: crate::auth::EditorOrAboveUser,
     State(db): State<Database>,
 ) -> Result<Json<HeaderFooterMatrixResponse>, AppError> {
     Ok(Json(super::matrix::build_header_footer_matrix(&db)))

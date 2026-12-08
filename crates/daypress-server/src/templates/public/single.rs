@@ -152,6 +152,32 @@ pub fn inject_heading_anchors_and_build_toc(
     (final_html, standalone_toc, headings.len())
 }
 
+fn layout_contains_canvas(node: &daypress_ast::DaypressNode) -> bool {
+    matches!(node.kind, daypress_ast::NodeKind::Canvas { .. })
+        || node.children.iter().any(layout_contains_canvas)
+}
+
+fn is_blocks_compatible_layout(layout: &DaypressLayout) -> bool {
+    if layout_contains_canvas(&layout.root) {
+        return false;
+    }
+    if layout.root.id == "gutenberg_root" {
+        return true;
+    }
+    if matches!(
+        layout.root.kind,
+        daypress_ast::NodeKind::Section | daypress_ast::NodeKind::Container
+    ) {
+        return false;
+    }
+    !layout.root.children.iter().any(|n| {
+        matches!(
+            n.kind,
+            daypress_ast::NodeKind::Section | daypress_ast::NodeKind::Container
+        )
+    })
+}
+
 pub fn render_single_post(
     post: &DaypressPostResponse,
     settings: &DaypressSettingsResponse,
@@ -159,14 +185,29 @@ pub fn render_single_post(
     layout_json: Option<&str>,
     partials: Option<&crate::theme_builder::models::ResolvedThemePartials>,
 ) -> String {
+    let is_blocks_mode = post.editor_mode.trim().eq_ignore_ascii_case("blocks");
+    let eff_template = super::site_chrome::effective_template(Some(post), layout_json);
+    let is_canvas_or_fullwidth_tpl =
+        super::site_chrome::is_blank_template_name(&eff_template) || eff_template == "full-width";
+
     let parsed_layout = layout_json
         .and_then(|s| serde_json::from_str::<DaypressLayout>(s).ok())
-        .filter(|l| !l.root.children.is_empty());
+        .filter(|l| !l.root.children.is_empty() || matches!(l.root.kind, daypress_ast::NodeKind::Canvas { .. }))
+        .filter(|l| !is_blocks_mode || is_blocks_compatible_layout(l));
 
     let ast_rendered = parsed_layout
         .as_ref()
         .map(daypress_ast::render_layout_to_html)
         .filter(|h| !h.trim().is_empty());
+
+    let gb_fallback_layout = if is_blocks_mode
+        && ast_rendered.is_none()
+        && post.content.rendered.contains("<!-- wp:")
+    {
+        daypress_ast::transpile_gutenberg_content(&post.content.rendered).ok()
+    } else {
+        None
+    };
 
     let layout_scoped_css = parsed_layout
         .as_ref()
@@ -175,14 +216,21 @@ pub fn render_single_post(
 
     let is_page = post.post_type == "page";
     let has_section_ast = parsed_layout.as_ref().is_some_and(|l| {
-        l.root.children.iter().any(|n| {
-            matches!(
-                n.kind,
-                daypress_ast::NodeKind::Section | daypress_ast::NodeKind::Container
-            )
-        })
+        matches!(l.root.kind, daypress_ast::NodeKind::Canvas { .. })
+            || l.root.children.iter().any(|n| {
+                matches!(
+                    n.kind,
+                    daypress_ast::NodeKind::Section
+                        | daypress_ast::NodeKind::Container
+                        | daypress_ast::NodeKind::Canvas { .. }
+                )
+            })
     });
-    let has_visual_canvas_layout = (is_page && ast_rendered.is_some()) || has_section_ast;
+    let has_visual_canvas_layout = if is_blocks_mode {
+        is_canvas_or_fullwidth_tpl
+    } else {
+        (is_page && ast_rendered.is_some()) || has_section_ast
+    };
     let theme_single_html = if !has_visual_canvas_layout {
         partials
             .and_then(|p| p.single_html.as_ref())
@@ -190,8 +238,15 @@ pub fn render_single_post(
     } else {
         None
     };
-    let raw_clean_content =
-        ast_rendered.unwrap_or_else(|| clean_post_content(&post.content.rendered));
+    let raw_clean_content = ast_rendered.unwrap_or_else(|| {
+        if let Some(ref gb) = gb_fallback_layout {
+            let rendered = daypress_ast::render_layout_to_html(gb);
+            if !rendered.trim().is_empty() {
+                return rendered;
+            }
+        }
+        clean_post_content(&post.content.rendered)
+    });
     let (clean_content, standalone_toc_html, toc_heading_count) =
         inject_heading_anchors_and_build_toc(&raw_clean_content, "Table of Contents", 2, 4, true);
     let plain_for_reading = if let Some(lj) = layout_json {
@@ -233,14 +288,17 @@ pub fn render_single_post(
     }
 
     // Full-bleed Visual Builder page vs standard article/page with header shell
-    let is_full_bleed_visual = has_visual_canvas_layout
-        || (is_page
-            && (clean_content.contains("elem_hero_sec")
-                || clean_content.contains("divi_section_")
-                || clean_content.contains("divi_node_")
-                || clean_content.contains("elementor-section")
-                || post.template == "canvas"
-                || post.template == "full-width"));
+    let is_full_bleed_visual = if is_blocks_mode {
+        is_canvas_or_fullwidth_tpl
+    } else {
+        has_visual_canvas_layout
+            || (is_page
+                && (clean_content.contains("elem_hero_sec")
+                    || clean_content.contains("divi_section_")
+                    || clean_content.contains("divi_node_")
+                    || clean_content.contains("elementor-section")
+                    || is_canvas_or_fullwidth_tpl))
+    };
 
     let has_daystudio_theme = !settings.daystudio_kit_css.trim().is_empty()
         || !settings.daystudio_header_html.trim().is_empty()
@@ -575,7 +633,7 @@ pub fn render_single_post(
 
                     {auto_toc_block}
 
-                    <div class="dp-text">
+                    <div class="dp-text entry-content">
                         {body}
                     </div>
 

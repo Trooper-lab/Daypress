@@ -174,6 +174,14 @@ function applyField(t) {
         }
     }));
 }
+function rememberPrevTemplate() {
+    if (!CS.isBlankTemplate(S.template)) {
+        S.prevTemplate = String(S.template || "").trim() || "default";
+    } else if (!S.prevTemplate || CS.isBlankTemplate(S.prevTemplate)) {
+        S.prevTemplate = "default";
+    }
+    return S.prevTemplate;
+}
 function initInspector() {
     const host = $("#cs-inspector");
     host.addEventListener("change", e => {
@@ -181,9 +189,53 @@ function initInspector() {
         if (t.name === "cs-mob") return CS.change(() => { S.canvas.data.mobile_stack = t.value === "stack"; });
         if (t.name === "cs-wide") return CS.change(() => { if (t.value === "scale") delete S.canvas.styles.max_width; else S.canvas.styles.max_width = CS.W("desktop") + "px"; });
         if (t.name === "cs-chrome") {
-            const tpl = t.checked ? "" : "canvas";
-            return CS.savePageMeta({ template: tpl }).then(() => { S.template = tpl; CS.toast(t.checked ? "The site header and footer show on this page." : "This page is now only the canvas."); CS.renderInspector(); })
-                .catch(err => { t.checked = !t.checked; CS.toast("Couldn't save: " + err.message); });
+            const checked = t.checked;
+            const prevState = S.template;
+            const prevRemembered = S.prevTemplate;
+            let payload, nextTpl;
+            if (!checked) {
+                const prev = rememberPrevTemplate();
+                nextTpl = "canvas";
+                payload = { template: "canvas", meta: { _daypress_prev_template: prev } };
+            } else {
+                const restored = (S.prevTemplate && !CS.isBlankTemplate(S.prevTemplate)) ? S.prevTemplate : "default";
+                nextTpl = restored;
+                payload = { template: restored };
+            }
+            return CS.savePageMeta(payload).then(() => {
+                S.template = nextTpl;
+                CS.toast(checked ? "The site header and footer show on this page." : "This page is now only the canvas.");
+                CS.renderInspector();
+            }).catch(err => {
+                S.template = prevState;
+                S.prevTemplate = prevRemembered;
+                t.checked = !checked;
+                CS.renderInspector();
+                CS.toast("Couldn't save: " + err.message);
+            });
+        }
+        if (t.name === "cs-template") {
+            const nextVal = t.value;
+            const prevState = S.template;
+            const prevRemembered = S.prevTemplate;
+            let payload;
+            if (CS.isBlankTemplate(nextVal)) {
+                const prev = rememberPrevTemplate();
+                payload = { template: "canvas", meta: { _daypress_prev_template: prev } };
+            } else {
+                S.prevTemplate = nextVal;
+                payload = { template: nextVal };
+            }
+            return CS.savePageMeta(payload).then(() => {
+                S.template = nextVal;
+                CS.toast("Page template updated.");
+                CS.renderInspector();
+            }).catch(err => {
+                S.template = prevState;
+                S.prevTemplate = prevRemembered;
+                CS.renderInspector();
+                CS.toast("Couldn't save: " + err.message);
+            });
         }
         if (CS.onInteractionChange(t) || CS.onMotionChange(t) || CS.onExtraChange(t)) return;
         if (t.matches("input, select")) applyField(t);

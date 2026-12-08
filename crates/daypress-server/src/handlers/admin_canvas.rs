@@ -30,13 +30,8 @@ pub async fn handle_admin_canvas(
                     .as_ref()
                     .is_some_and(|u| u.can_edit_post(p.author, &p.status, &p.post_type))
             })
-            .map(|p| {
-                let is_canvas = db
-                    .get_post_layout(p.id)
-                    .unwrap_or(None)
-                    .is_some_and(|l| l.contains("\"type\":\"Canvas\""));
-                (p, is_canvas)
-            })
+            .filter(|p| p.editor_mode.eq_ignore_ascii_case("canvas"))
+            .map(|p| (p, true))
             .collect();
         return Html(templates::render_canvas_studio_start(&settings, &pages)).into_response();
     };
@@ -62,14 +57,37 @@ pub async fn handle_admin_canvas(
     }
     let layout = db.get_post_layout(post.id).unwrap_or(None);
     let pages = project_pages(&db, auth_user.as_ref(), post.id);
-    Html(templates::render_canvas_studio(
+    let rest_base = resolve_rest_base(&db, &post.post_type);
+    Html(templates::render_canvas_studio_for_post(
         &settings,
         &post,
         layout.as_deref(),
         pages,
         studio_forms(&db),
+        &rest_base,
     ))
     .into_response()
+}
+
+fn resolve_rest_base(db: &Database, post_type: &str) -> String {
+    if post_type == "post" {
+        return "posts".to_string();
+    }
+    if post_type == "page" || post_type.trim().is_empty() {
+        return "pages".to_string();
+    }
+    if let Ok(defs) = db.list_post_type_definitions() {
+        if let Some(def) = defs
+            .into_iter()
+            .find(|d| d.slug.eq_ignore_ascii_case(post_type))
+        {
+            if !def.rewrite_slug.trim().is_empty() {
+                return def.rewrite_slug;
+            }
+            return def.slug;
+        }
+    }
+    post_type.to_string()
 }
 
 /// FormStudio forms for the Form widget: id, title and the fields the editor previews.
@@ -106,11 +124,12 @@ fn project_pages(
         .into_iter()
         .filter(|p| user.is_some_and(|u| u.can_edit_post(p.author, &p.status, &p.post_type)))
         .filter_map(|p| {
+            let is_canvas = p.editor_mode.eq_ignore_ascii_case("canvas");
+            if !is_canvas && p.id != current {
+                return None;
+            }
             let layout = db.get_post_layout(p.id).unwrap_or(None);
-            let is_canvas = layout
-                .as_deref()
-                .is_some_and(|l| l.contains("\"type\":\"Canvas\""));
-            (is_canvas || p.id == current).then_some((p, layout))
+            Some((p, layout))
         })
         .collect();
     pages.sort_by_key(|(p, _)| p.id);

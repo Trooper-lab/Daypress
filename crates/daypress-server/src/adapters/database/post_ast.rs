@@ -1,5 +1,6 @@
 //! Post AST synchronization helper (`adapters/database/post_ast.rs`).
 
+pub use super::post_editor_mode::{infer_editor_mode, layout_json_contains_canvas};
 use rusqlite::{params, Connection};
 use std::collections::HashMap;
 
@@ -209,6 +210,8 @@ impl Database {
     /// - Stores canonical JSON in `posts.layout_json`
     /// - Synchronizes to `postmeta` (_daypress_layout) for WordPress ecosystem compatibility
     /// - Optionally updates `posts.post_content` with pre-compiled semantic HTML for zero-JS public SSR
+    /// - Updates `_daypress_editor_mode` (`"canvas"` when any `Canvas` node exists, else `"daystudio"`)
+    /// - Migrates legacy `root.data.page_template` into `_wp_page_template` if not already set
     pub fn save_post_layout(
         &self,
         post_id: i64,
@@ -247,6 +250,32 @@ impl Database {
             params![post_id, layout_json],
         )?;
 
+        let next_mode = serde_json::from_str::<serde_json::Value>(layout_json)
+            .ok()
+            .as_ref()
+            .is_some_and(layout_json_contains_canvas);
+        Self::upsert_editor_mode_with_conn(&tx, post_id, if next_mode { "canvas" } else { "daystudio" })?;
+
+        let existing_tpl: String = tx
+            .query_row(
+                "SELECT meta_value FROM postmeta WHERE post_id = ?1 AND meta_key = '_wp_page_template' LIMIT 1",
+                params![post_id],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap_or_default();
+        if existing_tpl.trim().is_empty() {
+            if let Some(legacy_tpl) = daypress_ast::extract_legacy_root_page_template(Some(layout_json)) {
+                let _ = tx.execute(
+                    "DELETE FROM postmeta WHERE post_id = ?1 AND meta_key = '_wp_page_template'",
+                    params![post_id],
+                );
+                let _ = tx.execute(
+                    "INSERT INTO postmeta (post_id, meta_key, meta_value) VALUES (?1, '_wp_page_template', ?2)",
+                    params![post_id, legacy_tpl],
+                );
+            }
+        }
+
         let _ = Self::snapshot_post_revision_with_conn(&tx, post_id, &now_local, &now);
         Self::sync_post_fts_row(&tx, post_id);
 
@@ -268,6 +297,7 @@ impl Database {
             "DELETE FROM postmeta WHERE post_id = ?1 AND meta_key IN ('_daypress_layout', '_elementor_data', '_elementor_edit_mode')",
             params![post_id],
         )?;
+        Self::upsert_editor_mode_with_conn(&tx, post_id, "blocks")?;
         tx.commit()?;
         drop(conn);
         self.invalidate_hot_cache("post_layout_deleted");

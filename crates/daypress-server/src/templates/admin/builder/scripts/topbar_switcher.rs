@@ -10,37 +10,68 @@ pub const JS_TOPBAR_SWITCHER: &str = r###"
 
     async function switchPostContext(post) {
         const state = window.DayStudioState;
-        if (state.isDirty && window.StudioApi) {
+        if (state.isDirty && !state.isHandoffLocked && window.StudioApi) {
             try { await window.StudioApi.saveLayout(); } catch(e) {}
         }
         try {
-            const res = await window.StudioApi.getPostLayout(post.id);
-            const titleText = (post.title && post.title.rendered) ? post.title.rendered : (post.title || "Untitled");
-            state.postId = post.id;
-            state.postSlug = post.slug || "";
-            state.postType = post.type || "page";
+            const pType = post.type || post.post_type || "page";
+            const [res, fullPost] = await Promise.all([
+                window.StudioApi.getPostLayout(post.id),
+                post.editor_mode !== undefined ? Promise.resolve(post) : window.StudioApi.getPost(post.id, pType).catch(() => post)
+            ]);
+            const titleText = (fullPost.title && fullPost.title.rendered) ? fullPost.title.rendered : (fullPost.title || "Untitled");
+            state.postId = fullPost.id;
+            state.postSlug = fullPost.slug || "";
+            state.postType = fullPost.type || fullPost.post_type || pType;
+            state.editorMode = fullPost.editor_mode || "blocks";
+            state.pageMeta = {
+                id: fullPost.id,
+                title: titleText,
+                slug: fullPost.slug || "",
+                status: fullPost.status || "publish",
+                post_type: state.postType,
+                editor_mode: state.editorMode,
+                template: fullPost.template || "",
+                seo_title: fullPost.seo_title || "",
+                seo_description: fullPost.seo_description || "",
+                seo_keyword: fullPost.seo_keyword || "",
+                seo_canonical: fullPost.seo_canonical || "",
+                seo_og_image: fullPost.seo_og_image || "",
+                seo_noindex: Boolean(fullPost.seo_noindex),
+                header_override: (fullPost.meta && fullPost.meta._np_header_override) || "inherit",
+                footer_override: (fullPost.meta && fullPost.meta._np_footer_override) || "inherit"
+            };
+            state.pageMetaDirty = false;
             state.currentContext = {
                 type: "post",
-                id: post.id,
+                id: fullPost.id,
                 title: titleText,
-                slug: post.slug || "",
-                postType: post.type || "page"
+                slug: fullPost.slug || "",
+                postType: state.postType
             };
             const hasSavedChildren = res && res.layout && res.layout.root && Array.isArray(res.layout.root.children) && res.layout.root.children.length > 0;
             state.pageAst = window.normalizeAst(hasSavedChildren ? res.layout : null);
             if (!hasSavedChildren && state.pageAst.root.children[0] && state.pageAst.root.children[0].children[0] && state.pageAst.root.children[0].children[0].children[0]) {
                 state.pageAst.root.children[0].children[0].children[0].data.text = titleText;
             }
+            if (window.syncPageMetaIntoAst) window.syncPageMetaIntoAst(state.pageAst, state.pageMeta);
             state.activeElementId = null;
             if (window.history && window.history.pushState) {
-                window.history.pushState({}, "", `/d-admin/builder?post=${post.id}`);
+                window.history.pushState({}, "", `/d-admin/builder?post=${fullPost.id}`);
             }
             if (window.updateViewLiveLink) window.updateViewLiveLink();
             if (window.syncGlobalTokensCss) window.syncGlobalTokensCss();
+            if (window.evaluateHandoffGuard) window.evaluateHandoffGuard();
             window.markDirty(false);
             window.pushHistorySnapshot();
             window.markDirty(false);
             window.renderCanvas();
+            const normTpl = window.normalizeTemplateSlug ? window.normalizeTemplateSlug(state.pageMeta.template) : (state.pageMeta.template || "default");
+            const ssrH = document.getElementById("daystudio-ssr-header");
+            const ssrF = document.getElementById("daystudio-ssr-footer");
+            if (normTpl !== "canvas" && window.refreshPageSlotPreview && ((ssrH && !ssrH.innerHTML.trim()) || (ssrF && !ssrF.innerHTML.trim()))) {
+                window.refreshPageSlotPreview(fullPost.id);
+            }
             if (window.updateNavigator) window.updateNavigator();
             if (window.renderInspector) window.renderInspector();
             if (window.showToast) window.showToast(`Switched to "${titleText}"`);
@@ -56,6 +87,7 @@ pub const JS_TOPBAR_SWITCHER: &str = r###"
         const listEl = document.getElementById("switcher-items-container");
         const searchEl = document.getElementById("switcher-search-input");
         const btnNewPage = document.getElementById("switcher-btn-new-page");
+        const btnNewCanvasPage = document.getElementById("switcher-btn-new-canvas-page");
         const btnNewTpl = document.getElementById("switcher-btn-new-template");
         const topbar = document.getElementById("daystudio-topbar");
         if (!btn || !dropdown || !listEl) return;
@@ -191,8 +223,14 @@ pub const JS_TOPBAR_SWITCHER: &str = r###"
                     title.textContent = plainTitle(it);
                     title.title = plainTitle(it);
                     const badge = document.createElement("span");
-                    badge.className = "template-type-badge";
-                    badge.textContent = itemKind === "template" ? (it.template_type || "TPL") : (it.status && it.status !== "publish" ? it.status : itemKind);
+                    if (itemKind === "template") {
+                        badge.className = "template-type-badge";
+                        badge.textContent = it.template_type || "TPL";
+                    } else {
+                        const isCanvas = it.editor_mode === "canvas";
+                        badge.className = "template-type-badge " + (isCanvas ? "mode-canvas" : "mode-flow");
+                        badge.textContent = isCanvas ? "Canvas" : "Flow";
+                    }
                     row.append(title, badge);
                     row.addEventListener("click", (e) => { e.stopPropagation(); activate(it, itemKind); });
                     row.addEventListener("mousemove", () => setKbd(rows().indexOf(row)));
@@ -257,6 +295,20 @@ pub const JS_TOPBAR_SWITCHER: &str = r###"
                     await switchPostContext(Object.assign({}, created, { type: "page" }));
                 } catch(err) {
                     if (window.showToast) window.showToast("Failed to create page: " + err.message);
+                }
+            };
+        }
+
+        if (btnNewCanvasPage) {
+            btnNewCanvasPage.onclick = async (e) => {
+                e.stopPropagation();
+                const name = (searchEl && searchEl.value.trim()) ? searchEl.value.trim() : "New Canvas Page";
+                try {
+                    const created = await window.StudioApi.createQuickCanvasPage(name);
+                    closeDropdown(false);
+                    window.location.href = `/d-admin/canvas?post=${created.id}`;
+                } catch(err) {
+                    if (window.showToast) window.showToast("Failed to create Canvas page: " + err.message);
                 }
             };
         }

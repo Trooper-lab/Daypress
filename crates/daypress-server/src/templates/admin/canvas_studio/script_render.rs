@@ -95,6 +95,7 @@ CS.render = () => {
 };
 
 CS.renderBoard = () => {
+    if (S.handoff) return;
     const board = $("#cs-board"), cv = S.canvas, stacked = CS.stacked();
     board.innerHTML = "";
     board.classList.toggle("is-stacked", stacked);
@@ -164,6 +165,7 @@ CS.handlesFor = (n) => {
 CS.renderSel = (readout) => {
     const host = $("#cs-sel"), z = S.zoom;
     host.innerHTML = "";
+    if (S.handoff) return;
     const nodes = CS.selNodes();
     if (!nodes.length || S.editing) return;
     const stacked = CS.stacked();

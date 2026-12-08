@@ -4,13 +4,16 @@
 use crate::models::{DaypressPostResponse, DaypressSettingsResponse};
 use crate::templates::utils::escape_html;
 
-/// `pages` pairs each page with whether its layout already holds a Canvas artboard.
+/// `pages` pairs each page with whether it is owned by Canvas Studio.
 pub fn render_canvas_studio_start(
     settings: &DaypressSettingsResponse,
     pages: &[(DaypressPostResponse, bool)],
 ) -> String {
-    let canvas: Vec<_> = pages.iter().filter(|(_, c)| *c).map(|(p, _)| p).collect();
-    let other: Vec<_> = pages.iter().filter(|(_, c)| !*c).map(|(p, _)| p).collect();
+    let canvas: Vec<_> = pages
+        .iter()
+        .filter(|(p, c)| *c || p.editor_mode.eq_ignore_ascii_case("canvas"))
+        .map(|(p, _)| p)
+        .collect();
     let row = |p: &DaypressPostResponse| {
         let title = if p.title.rendered.trim().is_empty() {
             "Untitled".to_string()
@@ -35,15 +38,6 @@ pub fn render_canvas_studio_start(
         format!(
             "<ul>{}</ul>",
             canvas.iter().map(|p| row(p)).collect::<String>()
-        )
-    };
-    let other_list = if other.is_empty() {
-        String::new()
-    } else {
-        format!(
-            r#"<details><summary>Add an artboard to an existing page ({n})</summary><p class="hint">The artboard goes below the page's DayStudio sections.</p><ul>{rows}</ul></details>"#,
-            n = other.len(),
-            rows = other.iter().map(|p| row(p)).collect::<String>()
         )
     };
     let boot = super::script_json(&serde_json::json!({ "nonce": super::rest_nonce() }));
@@ -92,7 +86,6 @@ summary {{ cursor: pointer; color: #4a4d55; }}
     </form>
     <p class="err" id="err" hidden></p>
     {canvas_list}
-    {other_list}
   </div>
 </main>
 <script>
@@ -105,7 +98,7 @@ document.getElementById("new").addEventListener("submit", async (e) => {{
     const res = await fetch("/wp-json/wp/v2/pages", {{
       method: "POST", credentials: "same-origin",
       headers: {{ "Content-Type": "application/json", "X-WP-Nonce": BOOT.nonce }},
-      body: JSON.stringify({{ title: document.getElementById("name").value.trim(), status: "draft", content: "" }})
+      body: JSON.stringify({{ title: document.getElementById("name").value.trim(), status: "draft", content: "", editor_mode: "canvas" }})
     }});
     const j = await res.json().catch(() => ({{}}));
     if (!res.ok || !j.id) throw new Error(j.message || res.statusText);

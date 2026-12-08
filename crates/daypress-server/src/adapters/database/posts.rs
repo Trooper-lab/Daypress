@@ -183,7 +183,8 @@ impl Database {
             post.scheduled_revision_date = None;
         }
 
-        post.template = conn
+        let raw_layout = Self::read_raw_layout_with_conn(conn, post.id);
+        let db_template = conn
             .query_row(
                 "SELECT meta_value FROM postmeta WHERE post_id = ?1 AND meta_key = '_wp_page_template'",
                 params![post.id],
@@ -191,6 +192,19 @@ impl Database {
             )
             .ok()
             .unwrap_or_default();
+        post.template = if db_template.trim().is_empty() {
+            daypress_ast::extract_legacy_root_page_template(raw_layout.as_deref())
+                .unwrap_or(db_template)
+        } else {
+            db_template
+        };
+        post.editor_mode = Self::resolve_editor_mode_with_conn(
+            conn,
+            post.id,
+            raw_layout.as_deref(),
+            &post.content.rendered,
+        )
+        .to_string();
 
         post.password = conn
             .query_row(
@@ -391,6 +405,7 @@ impl Database {
             scheduled_revision_id: None,
             scheduled_revision_date: None,
             member_gate: "public".to_string(),
+            editor_mode: "blocks".to_string(),
         })
     }
 

@@ -626,7 +626,7 @@ impl Database {
              JOIN posts p ON pm.post_id = p.ID
              WHERE p.post_type = ?1
                AND pm.meta_key NOT LIKE '\\_%' ESCAPE '\\'
-               AND pm.meta_key NOT IN ('_thumbnail_id', '_wp_page_template', '_elementor_data', '_daypress_layout', '_edit_lock', '_edit_last')
+               AND pm.meta_key NOT IN ('_thumbnail_id', '_wp_page_template', '_elementor_data', '_daypress_layout', '_daypress_editor_mode', '_daypress_prev_template', '_np_header_override', '_np_footer_override', '_edit_lock', '_edit_last')
              GROUP BY pm.meta_key
              ORDER BY pm.meta_key ASC",
         ) {

@@ -77,33 +77,26 @@ pub const JS_THEME_DRAWER: &str = r###"
 
     async function switchStudioContext(templateId) {
         const state = window.DayStudioState;
-        if (state.isDirty) {
-            try {
-                await window.StudioApi.saveLayout();
-                if (window.showToast) window.showToast("Saved current layout before switching");
-            } catch(e) {
-                console.warn("Auto-save before context switch:", e);
-            }
+        if (state.isDirty && !state.isHandoffLocked) {
+            try { await window.StudioApi.saveLayout(); if (window.showToast) window.showToast("Saved current layout before switching"); } catch(e) { console.warn("Auto-save:", e); }
         }
-
         try {
             const template = await window.StudioApi.getTemplate(templateId);
+            state.postId = template.id; state.postSlug = template.template_type || "";
+            state.postType = "template:" + (template.template_type || "header");
+            state.editorMode = "daystudio"; state.pageMetaDirty = false;
+            state.pageMeta = { id: template.id, title: template.title, slug: state.postSlug, status: template.status || "publish", post_type: state.postType, editor_mode: "daystudio", template: "default" };
             state.currentContext = { type: "template", id: template.id, title: template.title, templateType: template.template_type };
-            state.pageAst = window.normalizeAst(template.layout);
-            state.activeElementId = null;
+            state.pageAst = window.normalizeAst(template.layout); state.activeElementId = null;
             if (window.history && window.history.pushState) window.history.pushState({}, "", `/d-admin/builder?template_id=${template.id}`);
-
             if (window.updateViewLiveLink) window.updateViewLiveLink();
             if (window.syncGlobalTokensCss) window.syncGlobalTokensCss();
-
-            window.markDirty(false);
-            window.renderCanvas();
+            if (window.evaluateHandoffGuard) window.evaluateHandoffGuard();
+            window.markDirty(false); window.renderCanvas();
             if (window.updateNavigator) window.updateNavigator();
             if (window.renderInspector) window.renderInspector();
             if (window.showToast) window.showToast(`Switched to "${template.title}"`);
-        } catch(err) {
-            if (window.showToast) window.showToast("Failed to load template: " + err.message);
-        }
+        } catch(err) { if (window.showToast) window.showToast("Failed to load template: " + err.message); }
     }
     window.switchStudioContext = switchStudioContext;
 

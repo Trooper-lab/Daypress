@@ -71,13 +71,6 @@ pub fn render_modals() -> &'static str {
                 </select>
             </div>
             <div class="cad-form-row">
-                <label class="cad-label">Layout Template</label>
-                <select class="cad-select" id="set-page-template">
-                    <option value="default" selected>Full Width (Theme Header + Footer)</option>
-                    <option value="canvas">Blank Canvas (No Header / No Footer)</option>
-                </select>
-            </div>
-            <div class="cad-form-row">
                 <label class="cad-label">Canvas Background</label>
                 <div class="color-picker-control">
                     <input type="color" class="color-swatch-box" id="set-canvas-bg-swatch" value="#ffffff">

@@ -25,6 +25,9 @@ pub fn render_shell() -> &'static str {
                         <button class="cad-btn secondary" id="switcher-btn-new-page" style="flex:1; height:24px; font-size:11px;">
                             <i class="fa-solid fa-file-circle-plus"></i> New Page
                         </button>
+                        <button class="cad-btn secondary" id="switcher-btn-new-canvas-page" style="flex:1; height:24px; font-size:11px;" title="Create Freeform Canvas Studio Page">
+                            <i class="fa-solid fa-vector-square"></i> New Canvas Page
+                        </button>
                         <button class="cad-btn primary" id="switcher-btn-new-template" style="flex:1; height:24px; font-size:11px;">
                             <i class="fa-solid fa-shapes"></i> New Template
                         </button>
@@ -187,6 +190,23 @@ pub fn render_shell() -> &'static str {
                 <div id="daystudio-artboard" class="artboard-desktop" data-theme="light">
                     <!-- SSR Public Site Header Preview -->
                     <div id="daystudio-ssr-header">__PREVIEW_HEADER_HTML__</div>
+
+                    <!-- Cross-Builder Handoff Banner for Canvas Studio-Owned Pages -->
+                    <div id="daystudio-handoff-banner" class="daystudio-handoff-banner" style="display: none;">
+                        <div class="handoff-card">
+                            <div class="handoff-badge"><i class="fa-solid fa-vector-square"></i> Canvas Studio Page</div>
+                            <h2 class="handoff-title">This page is built in Canvas Studio</h2>
+                            <p class="handoff-desc">Freeform artboard pages use Canvas Studio&rsquo;s responsive canvas editor rather than DayStudio&rsquo;s Flow section tree. Open Canvas Studio to edit the artboard, or manage templates and SEO in Page Settings.</p>
+                            <div class="handoff-actions">
+                                <a href="/d-admin/canvas?post=__POST_ID__" id="btn-handoff-open-canvas" class="cad-btn primary handoff-btn-primary">
+                                    <i class="fa-solid fa-arrow-up-right-from-square"></i> Open in Canvas Studio
+                                </a>
+                                <a href="/d-admin/post?post=__POST_ID__&amp;action=edit&amp;post_type=__POST_TYPE__" id="btn-handoff-page-settings" class="cad-btn secondary handoff-btn-secondary">
+                                    <i class="fa-solid fa-sliders"></i> Page Settings
+                                </a>
+                            </div>
+                        </div>
+                    </div>
 
                     <!-- Interactive Editable Canvas -->
                     <main id="daystudio-canvas" class="dp-visual-canvas day-main" data-theme="light"></main>

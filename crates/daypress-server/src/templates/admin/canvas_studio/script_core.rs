@@ -15,9 +15,20 @@ const TABLET = 768, MOBILE = 375;
 function pref(k, dflt) { try { const v = localStorage.getItem("cs-" + k); return v === null ? dflt : v === "on"; } catch (e) { return dflt; } }
 const S = CS.state = {
     bp: "desktop", sel: [], zoom: 1, autoFit: true, snap: true, grid: pref("grid", true), guides: pref("guides", false), sizes: pref("sizes", false), dirty: false,
-    past: [], future: [], clip: null, layout: null, canvas: null, boot,
-    title: boot.title || "Untitled", status: boot.status || "draft", slug: boot.slug || ""
+    past: [], future: [], clip: null, layout: null, canvas: null, boot, handoff: null,
+    title: boot.title || "Untitled", status: boot.status || "draft", slug: boot.slug || "",
+    template: boot.template || "", prevTemplate: boot.prevTemplate || ""
 };
+const BLANK_TPLS = new Set(["canvas", "page-template-blank.php", "elementor_canvas", "leeg.php", "page_templates/leeg.php"]);
+CS.isBlankTemplate = tpl => BLANK_TPLS.has(String(tpl || "").trim());
+CS.canonicalTemplate = (tpl) => {
+    const t = String(tpl || "").trim();
+    if (!t || t === "default") return "default";
+    if (t === "boxed") return "editorial";
+    if (BLANK_TPLS.has(t)) return "canvas";
+    return t;
+};
+CS.restColl = () => boot.restBase || (boot.postType === "post" ? "posts" : (boot.postType === "page" || !boot.postType) ? "pages" : boot.postType);
 CS.$ = (q, r) => (r || document).querySelector(q);
 CS.$$ = (q, r) => Array.from((r || document).querySelectorAll(q));
 CS.uid = () => "cs_" + Math.random().toString(36).slice(2, 10);
@@ -122,13 +133,35 @@ CS.normalizeCanvas = (cv) => {
     cv.children.forEach(n => { n.styles = n.styles || {}; flattenStyles(n.styles); delete n.styles.z_index; });
     return cv;
 };
+function nodeHasCanvas(n) {
+    if (!n || typeof n !== "object") return false;
+    if (n.type === "Canvas") return true;
+    return Array.isArray(n.children) && n.children.some(nodeHasCanvas);
+}
 function initLayout() {
     let L = boot.layout && typeof boot.layout === "object" ? boot.layout : null;
     if (!L || !L.root) L = { version: 1, root: { id: "root_" + boot.postId, type: "Root", styles: {}, children: [] } };
     L.version = L.version || 1;
     L.root.children = L.root.children || [];
+    const hasCanvas = nodeHasCanvas(L.root);
     S.hadOther = L.root.children.some(n => n.type !== "Canvas");
+    const isDayStudioHandoff = (boot.editorMode === "daystudio") || (S.hadOther && !hasCanvas);
+    const isBlocksHandoff = !isDayStudioHandoff && (boot.editorMode === "blocks" && !!boot.hasBlockContent);
+    if (isDayStudioHandoff || isBlocksHandoff) {
+        S.handoff = isDayStudioHandoff ? "daystudio" : "blocks";
+        S.layout = L;
+        S.canvas = {
+            id: "cs_handoff", type: "Canvas",
+            data: { design_width: 1200, mobile_stack: false },
+            styles: { height: "800px", background_color: "#ffffff" },
+            children: []
+        };
+        S.dirty = false;
+        return;
+    }
+    S.handoff = null;
     let cv = L.root.children.find(n => n.type === "Canvas");
+    if (!cv && L.root.type === "Canvas") cv = L.root;
     if (!cv) {
         cv = { id: CS.uid(), type: "Canvas", data: { design_width: 1200, mobile_stack: false },
                styles: { height: "800px", background_color: "#ffffff" }, children: [] };
@@ -159,11 +192,12 @@ CS.checkpoint = () => {
 /** Drops the last checkpoint when an action turned out to change nothing. */
 CS.dropCheckpoint = () => { S.past.pop(); };
 /** Records history, applies `fn`, and re-renders. */
-CS.change = (fn) => { CS.checkpoint(); fn(); CS.render(); };
-CS.undo = () => { if (!S.past.length) return; S.future.push(snap()); restore(S.past.pop()); CS.setDirty(true); CS.render(); };
-CS.redo = () => { if (!S.future.length) return; S.past.push(snap()); restore(S.future.pop()); CS.setDirty(true); CS.render(); };
+CS.change = (fn) => { if (S.handoff) return; CS.checkpoint(); fn(); CS.render(); };
+CS.undo = () => { if (S.handoff || !S.past.length) return; S.future.push(snap()); restore(S.past.pop()); CS.setDirty(true); CS.render(); };
+CS.redo = () => { if (S.handoff || !S.future.length) return; S.past.push(snap()); restore(S.future.pop()); CS.setDirty(true); CS.render(); };
 /** Marks unsaved work. Changes save on their own a moment after the last edit. */
 CS.setDirty = (d) => {
+    if (S.handoff) { S.dirty = false; clearTimeout(S.autoT); CS.showStatus(); return; }
     S.dirty = d;
     CS.showStatus();
     clearTimeout(S.autoT);
@@ -207,6 +241,7 @@ CS.make = (tool) => {
 };
 /** Adds a new widget with its centre at board point (x, y) on the current device. */
 CS.addWidget = (tool, x, y) => {
+    if (S.handoff) return null;
     const n = CS.make(tool);
     if (!n) return;
     CS.change(() => {
@@ -265,6 +300,7 @@ CS.api = (url, opts) => fetch(url, Object.assign({ credentials: "same-origin" },
 }));
 /** Saves the layout. `quiet` is the autosave: it reports through the status line only. */
 CS.save = async (quiet) => {
+    if (S.handoff) return false;
     if (S.saving) { S.saveAgain = true; return S.saving; }
     clearTimeout(S.autoT);
     const sent = JSON.stringify(S.layout);
@@ -296,9 +332,12 @@ CS.save = async (quiet) => {
     return S.saving;
 };
 CS.savePageMeta = async (fields) => {
-    const coll = boot.postType === "post" ? "posts" : "pages";
-    const res = await CS.api(`/wp-json/wp/v2/${coll}/${boot.postId}`, { method: "POST", body: JSON.stringify(fields) });
-    if (!res.ok) throw new Error(res.statusText);
+    const coll = CS.restColl();
+    const res = await CS.api(`/wp-json/wp/v2/${encodeURIComponent(coll)}/${boot.postId}`, { method: "POST", body: JSON.stringify(fields) });
+    if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        throw new Error(e.message || res.statusText);
+    }
     return res.json().catch(() => ({}));
 };
 CS.toast = (msg) => {

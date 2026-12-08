@@ -80,6 +80,7 @@ function startRotate(e, p) {
 }
 
 function onDown(e) {
+    if (S.handoff || e.target.closest("#cs-handoff-banner, #cs-mixed-notice")) return;
     if (e.button !== 0 || S.editing && e.target.closest(".is-editing")) return;
     if (S.editing) CS.stopEdit();
     const p = toBoard(e);
@@ -305,6 +306,7 @@ document.addEventListener("pointerup", onUp);
 document.addEventListener("pointercancel", onUp);
 document.addEventListener("click", e => { if (CS._swallowClick) { e.stopPropagation(); e.preventDefault(); } }, true);
 document.addEventListener("dblclick", e => {
+    if (S.handoff) return;
     const el = e.target.closest("#cs-board > [data-id]");
     if (el && !S.editing && !(CS.byId(el.dataset.id) || {}).locked) CS.startEdit(el.dataset.id);
 });

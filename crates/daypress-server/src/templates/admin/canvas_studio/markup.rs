@@ -25,6 +25,7 @@ pub const MARKUP: &str = r##"
         <button class="cs-link" id="cs-unstack">Arrange mobile by hand</button>
       </div>
     </div>
+    <!--CS_BANNER_SLOT-->
   </main>
 
   <!-- One floating toolbar: drag it by the handle; it settles on the nearer side -->

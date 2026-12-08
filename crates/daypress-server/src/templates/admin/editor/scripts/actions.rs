@@ -110,7 +110,7 @@ pub fn render_actions_script(
             async function submitData(status) {{
                 const scheduleFields = dpScheduleOverrides(status, false);
                 if (scheduleFields === null) return;
-                if (currentMode === 'visual') {{
+                if (!isVisualLocked && currentMode === 'visual') {{
                     syncVisualToTextarea();
                 }}
 
@@ -230,7 +230,6 @@ pub fn render_actions_script(
                 const payload = {{
                     title: title || 'Untitled',
                     slug: slug || undefined,
-                    content,
                     excerpt: excerpt || undefined,
                     status,
                     post_type,
@@ -260,6 +259,9 @@ pub fn render_actions_script(
                     taxonomies,
                     ...scheduleFields
                 }};
+                if (!isVisualLocked) {{
+                    payload.content = content;
+                }}
 
                 try {{
                     const res = await fetch(url, {{
@@ -273,7 +275,7 @@ pub fn render_actions_script(
                         const savedId = (savedPost && savedPost.id) ? savedPost.id : (existingId ? parseInt(existingId, 10) : 0);
                         const hSel = document.getElementById('editorHeaderSelect');
                         const fSel = document.getElementById('editorFooterSelect');
-                        if (savedId > 0 && hSel && fSel) {{
+                        if (savedId > 0 && hSel && fSel && (hSel.value !== loadedHeaderSlotVal || fSel.value !== loadedFooterSlotVal)) {{
                             try {{
                                 await fetch('/wp-json/daypress/v1/templates/assign-page', {{
                                     method: 'POST',
@@ -284,6 +286,8 @@ pub fn render_actions_script(
                                         footer: fSel.value
                                     }})
                                 }});
+                                loadedHeaderSlotVal = hSel.value;
+                                loadedFooterSlotVal = fSel.value;
                             }} catch (_) {{}}
                         }}
 
@@ -317,10 +321,18 @@ pub fn render_actions_script(
                 }}
             }}
 
+            const postFormEl = document.getElementById('postForm');
+            const initialHeaderOverride = (postFormEl && postFormEl.getAttribute('data-header-override')) || '';
+            const initialFooterOverride = (postFormEl && postFormEl.getAttribute('data-footer-override')) || '';
+            let loadedHeaderSlotVal = 'inherit';
+            let loadedFooterSlotVal = 'inherit';
+
             async function loadEditorHeaderFooterState() {{
                 const hSel = document.getElementById('editorHeaderSelect');
                 const fSel = document.getElementById('editorFooterSelect');
                 if (!hSel || !fSel) return;
+                loadedHeaderSlotVal = hSel.value || 'inherit';
+                loadedFooterSlotVal = fSel.value || 'inherit';
                 try {{
                     const res = await fetch('/wp-json/daypress/v1/templates/matrix');
                     if (!res.ok) return;
@@ -345,10 +357,12 @@ pub fn render_actions_script(
                     const defaultRouteKey = '{post_type}' === 'page' ? 'all_pages' : 'all_posts';
                     const fallbackRow = (matrix.routes || []).find(r => r.route_key === defaultRouteKey) || (matrix.routes || [])[0];
                     const activeRow = matchedRow || fallbackRow;
-                    const hVal = matchedRow ? (matchedRow.header.mode || 'inherit') : 'inherit';
-                    const fVal = matchedRow ? (matchedRow.footer.mode || 'inherit') : 'inherit';
+                    const hVal = matchedRow ? (matchedRow.header.mode || 'inherit') : (initialHeaderOverride || 'inherit');
+                    const fVal = matchedRow ? (matchedRow.footer.mode || 'inherit') : (initialFooterOverride || 'inherit');
                     hSel.innerHTML = buildOpts((matrix.templates || []).filter(t => t.template_type === 'header'), 'Header', hVal);
                     fSel.innerHTML = buildOpts((matrix.templates || []).filter(t => t.template_type === 'footer'), 'Footer', fVal);
+                    loadedHeaderSlotVal = hSel.value;
+                    loadedFooterSlotVal = fSel.value;
                     if (activeRow) {{ updateEditorSlotSummary('header', activeRow.header); updateEditorSlotSummary('footer', activeRow.footer); }}
                 }} catch (_) {{}}
             }}
@@ -365,6 +379,8 @@ pub fn render_actions_script(
                         body: JSON.stringify({{ post_id: pid, header: hSel.value, footer: fSel.value }})
                     }});
                     if (res.ok) {{
+                        loadedHeaderSlotVal = hSel.value;
+                        loadedFooterSlotVal = fSel.value;
                         const matrix = await res.json();
                         const matchedRow = ((matrix.pages || []).concat(matrix.posts || [])).find(r => r.post_id === pid);
                         if (matchedRow) {{ updateEditorSlotSummary('header', matchedRow.header); updateEditorSlotSummary('footer', matchedRow.footer); }}

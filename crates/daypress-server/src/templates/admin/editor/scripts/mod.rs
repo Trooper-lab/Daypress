@@ -4,6 +4,7 @@ mod acf_blocks;
 mod acf_render;
 mod actions;
 mod autosave;
+mod builder_lock;
 mod core;
 mod revisions;
 mod schedule;
@@ -21,8 +22,9 @@ pub fn render_editor_scripts(
     known_tags_json: &str,
 ) -> String {
     format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         core::render_core_script(site_title, initial_id, has_visual_layout, initial_mode),
+        builder_lock::render_builder_lock_script(has_visual_layout),
         screen_options::JS_SCREEN_OPTIONS,
         acf_render::JS_ACF_RENDER,
         acf_blocks::JS_ACF_BLOCKS,

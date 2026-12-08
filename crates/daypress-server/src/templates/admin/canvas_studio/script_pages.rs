@@ -72,19 +72,26 @@ CS.stepPage = (d) => {
     if (i >= 0 && i < pages.length) CS.goPage(pages[i].id);
 };
 
-/** Copies `p` into a new draft page with fresh element ids. */
+/** Copies `p` into a new draft page, preserving template, overrides, SEO, media and editor mode. */
 async function duplicate(p) {
-    const src = p.id === S.boot.postId ? S.layout : p.layout;
     CS.toast("Duplicating…");
     try {
-        const res = await CS.api("/wp-json/wp/v2/pages", { method: "POST", body: JSON.stringify({ title: (p.title || "Untitled") + " copy", status: "draft", content: "" }) });
+        if (p.id === S.boot.postId && (S.dirty || S.saving)) {
+            await (S.dirty ? CS.save(true) : S.saving);
+        }
+        const res = await CS.api(`/wp-json/daypress/v1/posts/${p.id}/duplicate`, { method: "POST" });
         const j = await res.json().catch(() => ({}));
         if (!res.ok || !j.id) throw new Error(j.message || res.statusText);
-        const layout = JSON.parse(JSON.stringify(src || {}));
-        if (layout.root) { layout.root.id = "root_" + j.id; (layout.root.children || []).forEach(function re(n) { n.id = CS.uid(); (n.children || []).forEach(re); }); }
-        const r2 = await CS.api(`/wp-json/daypress/v1/layout/${j.id}`, { method: "POST", body: JSON.stringify({ layout, layout_json: layout }) });
-        if (!r2.ok) throw new Error("the copy was created but its layout didn't save");
-        pages.splice(pages.indexOf(p) + 1, 0, { id: j.id, title: (j.title && j.title.rendered) || (p.title + " copy"), slug: j.slug || "", status: "draft", layout });
+        const src = p.id === S.boot.postId ? S.layout : p.layout;
+        const layout = src ? JSON.parse(JSON.stringify(src)) : null;
+        if (layout && layout.root) layout.root.id = "root_" + j.id;
+        pages.splice(pages.indexOf(p) + 1, 0, {
+            id: j.id,
+            title: (j.title && j.title.rendered) || ((p.title || "Untitled") + " (Copy)"),
+            slug: j.slug || "",
+            status: j.status || "draft",
+            layout
+        });
         CS.renderPages();
         CS.toast("Duplicated as a draft.");
     } catch (err) { CS.toast("Couldn't duplicate: " + err.message); }
@@ -92,7 +99,8 @@ async function duplicate(p) {
 async function remove(p) {
     if (!confirm(`Delete “${p.title || "Untitled"}”? It moves to the trash, so you can still restore it from Pages in the dashboard.`)) return;
     try {
-        const res = await CS.api(`/wp-json/wp/v2/pages/${p.id}`, { method: "DELETE" });
+        const coll = p.restBase || (p.id === S.boot.postId ? CS.restColl() : "pages");
+        const res = await CS.api(`/wp-json/wp/v2/${encodeURIComponent(coll)}/${p.id}`, { method: "DELETE" });
         if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.message || res.statusText); }
         const i = pages.indexOf(p);
         pages.splice(i, 1);
@@ -108,7 +116,7 @@ async function remove(p) {
 }
 async function create() {
     try {
-        const res = await CS.api("/wp-json/wp/v2/pages", { method: "POST", body: JSON.stringify({ title: "Page " + (pages.length + 1), status: "draft", content: "" }) });
+        const res = await CS.api("/wp-json/wp/v2/pages", { method: "POST", body: JSON.stringify({ title: "Page " + (pages.length + 1), status: "draft", content: "", editor_mode: "canvas" }) });
         const j = await res.json().catch(() => ({}));
         if (!res.ok || !j.id) throw new Error(j.message || res.statusText);
         CS.goPage(j.id, "#settings");

@@ -144,4 +144,46 @@ body.cs-ns, body.cs-ns * { cursor: ns-resize !important; user-select: none !impo
 .cs-status { color: rgba(255,255,255,0.62); font-size: 12px; white-space: nowrap; padding: 4px 10px; border-radius: 12px; background: rgba(28,28,30,0.6); }
 .cs-status.is-dirty::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #f5a623; margin-right: 6px; vertical-align: 1px; }
 .cs-status.is-error { color: #ff9a8f; }
+
+/* Cross-builder handoff banner & mixed notice */
+#cs-handoff-banner.cs-handoff {
+    position: fixed; inset: 0; z-index: 45; display: grid; place-items: center; padding: 24px;
+    background: rgba(20, 20, 22, 0.82); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.cs-ho-card {
+    width: min(480px, 100%); padding: 28px; border-radius: 14px;
+    background: #2e2e30; color: #f4f4f5; border: 1px solid #414145;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+}
+.cs-ho-badge {
+    display: inline-block; padding: 3px 9px; border-radius: 999px; margin-bottom: 12px;
+    background: rgba(61, 109, 255, 0.18); color: #9db6ff; font-size: 11.5px; font-weight: 600; letter-spacing: 0.02em;
+}
+.cs-ho-card h2 { margin: 0 0 8px; font-size: 20px; line-height: 1.25; color: #fff; }
+.cs-ho-card p { margin: 0 0 20px; color: #c3c3c8; font-size: 13.5px; line-height: 1.5; }
+.cs-ho-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+.cs-ho-btn {
+    display: inline-flex; align-items: center; justify-content: center; height: 38px; padding: 0 16px;
+    border-radius: 8px; border: 1px solid #525258; background: #3a3a3f; color: #f4f4f5;
+    font-size: 13.5px; font-weight: 600; text-decoration: none; cursor: pointer;
+}
+.cs-ho-btn:hover { background: #47474d; border-color: #6a6a72; }
+.cs-ho-btn.primary { border-color: transparent; background: #3d6dff; color: #fff; }
+.cs-ho-btn.primary:hover { background: #2f5cf0; }
+.cs-ho-link { color: #9db6ff; font-size: 12.5px; text-decoration: none; }
+.cs-ho-link:hover { text-decoration: underline; }
+.cs-mixed-notice {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 36;
+    display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 48px);
+    padding: 8px 12px 8px 14px; border-radius: 999px;
+    background: rgba(46, 46, 48, 0.96); color: #f4f4f5; border: 1px solid #4a4a50;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35); font-size: 12.5px;
+}
+.cs-mixed-notice a { color: #9db6ff; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.cs-mixed-notice a:hover { text-decoration: underline; }
+.cs-mixed-close {
+    display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%;
+    background: rgba(255, 255, 255, 0.1); color: #f4f4f5; cursor: pointer; font-size: 15px; line-height: 1;
+}
+.cs-mixed-close:hover { background: rgba(255, 255, 255, 0.2); }
 "#;

@@ -100,11 +100,29 @@ pub fn render_posts_view_with_matrix(
 
     let mut rows_html = String::new();
     for p in ordered_posts {
-        let edit_link = format!(
+        let settings_link = format!(
             "/d-admin/post?post={}&action=edit&post_type={}",
             p.id,
             escape_html(&p.post_type)
         );
+        let builder_link = format!("/d-admin/builder?post={}", p.id);
+        let canvas_link = format!("/d-admin/canvas?post={}", p.id);
+        let editor_mode = match p.editor_mode.trim() {
+            "daystudio" => "daystudio",
+            "canvas" => "canvas",
+            _ => "blocks",
+        };
+        let (primary_edit_link, mode_badge) = match editor_mode {
+            "daystudio" => (
+                builder_link.clone(),
+                r#"<span class="badge dp-editor-mode-badge" data-editor-mode="daystudio" style="display:inline-flex;align-items:center;font-size:11px;background:var(--press-wash);color:var(--press);border:1px solid var(--press);padding:1px 6px;border-radius:4px;margin-left:6px;font-weight:600;">DayStudio</span>"#.to_string(),
+            ),
+            "canvas" => (
+                canvas_link.clone(),
+                r#"<span class="badge dp-editor-mode-badge" data-editor-mode="canvas" style="display:inline-flex;align-items:center;font-size:11px;background:var(--oxide-wash);color:var(--oxide);border:1px solid var(--oxide);padding:1px 6px;border-radius:4px;margin-left:6px;font-weight:600;">Canvas</span>"#.to_string(),
+            ),
+            _ => (settings_link.clone(), String::new()),
+        };
         let view_link = if !p.link.trim().is_empty() {
             p.link.clone()
         } else if p.id == settings.page_on_front {
@@ -219,11 +237,20 @@ pub fn render_posts_view_with_matrix(
                 r##"<a href="#" onclick="restorePostRow({id}); return false;" style="color: var(--moss);">Restore</a> | <a href="#" onclick="deletePost({id}); return false;" class="trash-action">Delete Permanently</a>"##,
                 id = p.id
             )
+        } else if editor_mode == "daystudio" || editor_mode == "canvas" {
+            format!(
+                r##"<a href="{primary_edit_link}" style="font-weight: 500;">Edit</a> | <a href="{settings_link}">Settings</a> | <a href="#" onclick="openQuickEditRow({id}); return false;">Quick Edit</a> | <a href="#" onclick="trashPostRow({id}); return false;" class="trash-action">Trash</a> | <a href="{view_link}" target="_blank">View</a> | <a href="#" onclick="duplicatePostRow({id}); return false;">Duplicate</a>"##,
+                id = p.id,
+                primary_edit_link = primary_edit_link,
+                settings_link = settings_link,
+                view_link = view_link
+            )
         } else {
             format!(
-                r##"<a href="{edit_link}">Edit</a> | <a href="#" onclick="openQuickEditRow({id}); return false;">Quick Edit</a> | <a href="#" onclick="trashPostRow({id}); return false;" class="trash-action">Trash</a> | <a href="{view_link}" target="_blank">View</a> | <a href="/d-admin/builder?post={id}" style="font-weight: 500;">Edit with DayStudio</a> | <a href="/d-admin/canvas?post={id}">Canvas Studio</a> | <a href="#" onclick="duplicatePostRow({id}); return false;">Duplicate</a>"##,
+                r##"<a href="{settings_link}">Edit</a> | <a href="{builder_link}" style="font-weight: 500;">DayStudio</a> | <a href="#" onclick="openQuickEditRow({id}); return false;">Quick Edit</a> | <a href="#" onclick="trashPostRow({id}); return false;" class="trash-action">Trash</a> | <a href="{view_link}" target="_blank">View</a> | <a href="#" onclick="duplicatePostRow({id}); return false;">Duplicate</a>"##,
                 id = p.id,
-                edit_link = edit_link,
+                settings_link = settings_link,
+                builder_link = builder_link,
                 view_link = view_link
             )
         };
@@ -233,10 +260,10 @@ pub fn render_posts_view_with_matrix(
 
         rows_html.push_str(&format!(
             r##"
-            <tr id="post-{id}" data-id="{id}" data-status="{status}" data-lang="{lang}" data-title="{title_attr}" data-slug="{slug_attr}" data-date="{date_attr}" data-month="{month_attr}" data-author="{author}" data-categories="{cats_csv}" data-parent="{parent}" data-menu-order="{menu_order}" data-template="{template_attr}" data-sticky="{sticky_attr}" data-password="{password_attr}" data-comment-status="{comment_status_attr}" data-ping-status="{ping_status_attr}" style="{initial_row_style}">
+            <tr id="post-{id}" data-id="{id}" data-editor-mode="{editor_mode}" data-status="{status}" data-lang="{lang}" data-title="{title_attr}" data-slug="{slug_attr}" data-date="{date_attr}" data-month="{month_attr}" data-author="{author}" data-categories="{cats_csv}" data-parent="{parent}" data-menu-order="{menu_order}" data-template="{template_attr}" data-sticky="{sticky_attr}" data-password="{password_attr}" data-comment-status="{comment_status_attr}" data-ping-status="{ping_status_attr}" style="{initial_row_style}">
                 <td style="width: 32px;"><input type="checkbox" name="post[]" value="{id}"></td>
                 <td class="table-title-cell">
-                    <strong><a href="{edit_link}">{title}</a></strong>{seo_chip}
+                    <strong><a href="{primary_edit_link}">{title}</a></strong>{mode_badge}{seo_chip}
                     <div class="table-actions">
                         {actions}
                     </div>
@@ -248,6 +275,7 @@ pub fn render_posts_view_with_matrix(
             </tr>
             "##,
             id = p.id,
+            editor_mode = editor_mode,
             status = escape_html(&p.status),
             lang = escape_html(if p.lang_code.is_empty() { "en" } else { &p.lang_code }),
             title_attr = escape_html(&p.title.rendered),
@@ -263,8 +291,9 @@ pub fn render_posts_view_with_matrix(
             comment_status_attr = escape_html(if p.comment_status.is_empty() { "open" } else { &p.comment_status }),
             ping_status_attr = escape_html(if p.ping_status.is_empty() { "open" } else { &p.ping_status }),
             initial_row_style = initial_row_style,
-            edit_link = edit_link,
+            primary_edit_link = primary_edit_link,
             title = display_title,
+            mode_badge = mode_badge,
             seo_chip = chips,
             actions = row_actions,
             author = author_display,

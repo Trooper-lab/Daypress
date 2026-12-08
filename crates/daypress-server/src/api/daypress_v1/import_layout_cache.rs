@@ -460,6 +460,30 @@ fn sanitize_layout_value_for_non_editors(val: &mut serde_json::Value) {
     }
 }
 
+pub(crate) async fn layout_to_blocks_handler(
+    crate::auth::EditorUser(user): crate::auth::EditorUser,
+    State(db): State<Database>,
+    AxPath(id): AxPath<i64>,
+) -> Result<Json<Value>, AppError> {
+    let existing = db
+        .get_post_by_id(id)?
+        .ok_or_else(|| AppError::NotFound(format!("Post {} not found", id)))?;
+    if !user.can_edit_post(existing.author, &existing.status, &existing.post_type) {
+        return Err(AppError::Forbidden(
+            "Sorry, you are not allowed to convert the layout of this post.".to_string(),
+        ));
+    }
+    let blocks_html = db
+        .convert_post_layout_to_blocks(id)?
+        .ok_or_else(|| AppError::NotFound(format!("Post {} not found", id)))?;
+    Ok(Json(serde_json::json!({
+        "success": true,
+        "post_id": id,
+        "editor_mode": "blocks",
+        "content": blocks_html
+    })))
+}
+
 pub(crate) async fn delete_layout_handler(
     crate::auth::EditorUser(user): crate::auth::EditorUser,
     State(db): State<Database>,

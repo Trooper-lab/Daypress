@@ -44,6 +44,7 @@ pub fn render_autosave_script(post_type: &str) -> String {
             }}
 
             function saveToLocalStorage() {{
+                if (isVisualLocked) return;
                 try {{
                     const key = 'daypress_draft_' + (activePostId || 'new_{post_type}');
                     const draft = {{
@@ -58,6 +59,7 @@ pub fn render_autosave_script(post_type: &str) -> String {
             }}
 
             function checkLocalDraftRecovery() {{
+                if (isVisualLocked) return;
                 try {{
                     const key = 'daypress_draft_' + (activePostId || 'new_{post_type}');
                     const raw = localStorage.getItem(key);
@@ -170,7 +172,7 @@ pub fn render_autosave_script(post_type: &str) -> String {
                         data = await res.json();
                         if (res.ok && data.id) {{
                             activePostId = data.id.toString();
-                            const newUrl = '/d-admin/post?post=' + data.id + '&action=edit' + (post_type === 'page' ? '&post_type=page' : '');
+                            const newUrl = '/d-admin/post?post=' + data.id + '&action=edit' + (post_type !== 'post' ? '&post_type=' + encodeURIComponent(post_type) : '');
                             window.history.replaceState({{ id: data.id }}, '', newUrl);
                         }}
                     }}

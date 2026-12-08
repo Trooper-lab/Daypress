@@ -23,7 +23,10 @@ pub use divi::{
 };
 pub use fidelity::{analyze_post_fidelity, detect_builder, transpile_content, AstFidelityReport};
 pub use gutenberg::theme_json::{self, compile_theme_json_to_css, parse_theme_json, ThemeJson};
-pub use gutenberg::{transpile_gutenberg_content, transpile_gutenberg_content_with_context};
+pub use gutenberg::{
+    layout_to_gutenberg_blocks, transpile_gutenberg_content,
+    transpile_gutenberg_content_with_context,
+};
 pub use html_transpiler::{
     replace_form_placeholders, transpile_html_document, transpile_html_to_layout,
     HtmlDesignImportOptions, HtmlDesignImportResult, ImportedForm, ImportedFormField,
@@ -36,11 +39,11 @@ pub use render::{
     sanitize_editor_html, sanitize_ssr_html, strip_editor_classes,
 };
 pub use schema::{
-    AccordionItem, BackgroundConfig, BorderConfig, Breakpoint, ConditionScope, ConditionType,
-    DaypressLayout, DaypressNode, DisplayCondition, IconListItem, LanguageSwitchLink, NavMenuItem,
-    NodeKind, PriceFeatureItem, PseudoState, SharePlatformItem, SocialIconItem, Spacing,
-    StyleProperties, SymbolOverride, TabItem, TemplateType, TestimonialSlide, ThemeTemplate,
-    ToggleItem, TypographyConfig,
+    extract_legacy_root_page_template, AccordionItem, BackgroundConfig, BorderConfig, Breakpoint,
+    ConditionScope, ConditionType, DaypressLayout, DaypressNode, DisplayCondition, IconListItem,
+    LanguageSwitchLink, NavMenuItem, NodeKind, PriceFeatureItem, PseudoState, SharePlatformItem,
+    SocialIconItem, Spacing, StyleProperties, SymbolOverride, TabItem, TemplateType,
+    TestimonialSlide, ThemeTemplate, ToggleItem, TypographyConfig,
 };
 pub use url_utils::{
     sanitize_css_class_token, sanitize_css_value, sanitize_media_url, sanitize_safe_url,

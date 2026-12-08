@@ -35,3 +35,20 @@ impl Default for DaypressLayout {
         }
     }
 }
+
+/// Extracts a legacy `v1.0.6` `root.data.page_template` string from raw `layout_json`
+/// when present and non-empty, without altering `DaypressLayout` / `DaypressNode` structs.
+pub fn extract_legacy_root_page_template(raw_layout: Option<&str>) -> Option<String> {
+    let raw = raw_layout?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let val: serde_json::Value = serde_json::from_str(raw).ok()?;
+    val.get("root")
+        .and_then(|r| r.get("data"))
+        .and_then(|d| d.get("page_template"))
+        .and_then(|t| t.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}

@@ -2,7 +2,9 @@
 
 mod custom_fields;
 mod fields;
+mod lock_card;
 mod meta;
+mod repeater;
 mod schedule;
 mod shell;
 mod sidebar;
@@ -15,9 +17,7 @@ use crate::templates::admin::layout::render_admin_shell;
 use crate::templates::utils::escape_html;
 use custom_fields::render_custom_fields_card;
 use meta::{render_acf_fields_card, render_structured_field_groups};
-use shell::{
-    render_editor_card, render_media_picker_modal, render_seo_card, EditorCardParams, SeoCardParams,
-};
+use shell::{render_editor_card, render_media_picker_modal, EditorCardParams};
 use sidebar::{render_editor_sidebar, SidebarParams};
 
 #[allow(clippy::too_many_arguments)]
@@ -73,16 +73,6 @@ pub fn render_post_new_view_with_fields(
     };
     // ACF tooling only appears for posts that actually carry ACF data (migrated ACF sites).
     let uses_acf = meta::post_uses_acf(existing);
-
-    let (
-        initial_seo_title,
-        initial_seo_desc,
-        initial_seo_kw,
-        initial_seo_canonical,
-        initial_seo_og_img,
-        initial_seo_noindex,
-        initial_seo_schema,
-    ) = fields::initial_seo_fields(existing, is_page);
 
     let (
         initial_id,
@@ -151,7 +141,42 @@ pub fn render_post_new_view_with_fields(
     let media_picker_items = fields::render_media_picker_items(all_media);
     let (popular_tag_chips, initial_tag_str, known_tags_json) =
         fields::render_tag_chips_and_json(all_tags, &initial_tags);
-    let initial_template = existing.map(|p| p.template.as_str()).unwrap_or("default");
+    let initial_template_raw = existing.map(|p| p.template.trim()).unwrap_or("default");
+    let initial_template = if initial_template_raw.eq_ignore_ascii_case("boxed") {
+        "editorial"
+    } else {
+        initial_template_raw
+    };
+    let tpl_custom_opt = if !initial_template.is_empty()
+        && !matches!(
+            initial_template,
+            "default" | "full-width" | "canvas" | "landing" | "editorial"
+        ) {
+        let esc = escape_html(initial_template);
+        format!(r#"<option value="{esc}" selected>{esc}</option>"#)
+    } else {
+        String::new()
+    };
+
+    let editor_mode = existing
+        .map(|p| p.editor_mode.trim())
+        .filter(|m| matches!(*m, "blocks" | "daystudio" | "canvas"))
+        .unwrap_or("blocks");
+    let is_builder_locked = has_visual_layout || matches!(editor_mode, "daystudio" | "canvas");
+    let initial_header_override = escape_html(
+        existing
+            .and_then(|p| p.meta.as_object())
+            .and_then(|m| m.get("_np_header_override"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(""),
+    );
+    let initial_footer_override = escape_html(
+        existing
+            .and_then(|p| p.meta.as_object())
+            .and_then(|m| m.get("_np_footer_override"))
+            .and_then(|v| v.as_str())
+            .unwrap_or(""),
+    );
 
     let theme_preview_css = if !settings.custom_css.is_empty() {
         format!(
@@ -172,14 +197,7 @@ pub fn render_post_new_view_with_fields(
         String::new()
     };
 
-    let top_builder_btn = if !initial_id.is_empty() {
-        format!(
-            r#"<a href="/d-admin/builder?post={}" class="page-title-action">Edit with DayStudio</a>"#,
-            initial_id
-        )
-    } else {
-        r#"<button type="button" class="page-title-action" id="btnEditVisualBuilder" onclick="switchToVisualBuilder()">Edit with DayStudio</button>"#.to_string()
-    };
+    let top_builder_btn = lock_card::render_top_builder_btn(&initial_id, editor_mode);
 
     let duplicate_btn_html = if existing.is_some() {
         format!(
@@ -196,14 +214,27 @@ pub fn render_post_new_view_with_fields(
         String::new()
     };
 
+    let lock_card_html = lock_card::render_builder_lock_card(
+        is_builder_locked,
+        &initial_id,
+        editor_mode,
+        type_singular,
+    );
+    let locked_banner_html = format!("{}{}", theme_preview_css, lock_card_html);
+    let standard_editor_display = if is_builder_locked {
+        "display: none;"
+    } else {
+        "display: block;"
+    };
+
     let editor_card = render_editor_card(&EditorCardParams {
         type_singular,
         permalink_prefix: &permalink_prefix,
         initial_title: &initial_title,
         initial_slug: &initial_slug,
         initial_content: &initial_content,
-        locked_banner_html: &theme_preview_css,
-        standard_editor_display: "display: block;",
+        locked_banner_html: &locked_banner_html,
+        standard_editor_display,
         acf_inserter_display: "flex",
     });
 
@@ -226,24 +257,15 @@ pub fn render_post_new_view_with_fields(
     };
 
     let sel = |a: &str, b: &str| if a == b { "selected" } else { "" };
-    let seo_card = render_seo_card(&SeoCardParams {
+    let seo_card = fields::build_seo_card(
+        existing,
+        is_page,
         type_singular,
-        site_title: &settings.title,
-        initial_title: &initial_title,
-        initial_slug: &initial_slug,
-        initial_excerpt: &initial_excerpt,
-        initial_seo_title: &initial_seo_title,
-        initial_seo_desc: &initial_seo_desc,
-        initial_seo_kw: &initial_seo_kw,
-        initial_seo_canonical: &initial_seo_canonical,
-        initial_seo_og_img: &initial_seo_og_img,
-        seo_noindex_checked: if initial_seo_noindex { "checked" } else { "" },
-        schema_art_sel: sel(&initial_seo_schema, "Article"),
-        schema_web_sel: sel(&initial_seo_schema, "WebPage"),
-        schema_faq_sel: sel(&initial_seo_schema, "FAQPage"),
-        schema_prod_sel: sel(&initial_seo_schema, "Product"),
-        schema_loc_sel: sel(&initial_seo_schema, "LocalBusiness"),
-    });
+        &settings.title,
+        &initial_title,
+        &initial_slug,
+        &initial_excerpt,
+    );
 
     let custom_fields_card = render_custom_fields_card(existing);
     let dynamic_taxonomies_html = sidebar::render_taxonomy_cards(taxonomies, is_page);
@@ -292,6 +314,7 @@ pub fn render_post_new_view_with_fields(
         tpl_canvas_sel: sel(initial_template, "canvas"),
         tpl_landing_sel: sel(initial_template, "landing"),
         tpl_editorial_sel: sel(initial_template, "editorial"),
+        tpl_custom_opt: &tpl_custom_opt,
         initial_menu_order,
         cat_checkboxes: &cat_checkboxes,
         initial_tag_str: &initial_tag_str,
@@ -338,27 +361,20 @@ pub fn render_post_new_view_with_fields(
     let editor_scripts = super::scripts::render_editor_scripts(
         &settings.title,
         &initial_id,
-        has_visual_layout,
+        is_builder_locked,
         initial_mode,
         type_singular,
         post_type,
         &known_tags_json,
     );
 
+    let screen_options_panel = lock_card::EDITOR_SCREEN_OPTIONS_PANEL;
     let body = format!(
-        r#"<div id="editorScreenOptionsPanel" class="day-card" style="display: none; padding: 14px 18px; margin-bottom: 16px; border: 1px solid var(--rule-strong); background: var(--paper-raised);">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--rule);"><strong style="font-size: 13px; color: var(--ink);">Screen Elements</strong><div style="display: flex; gap: 6px; align-items: center;"><button type="button" class="btn btn-secondary" style="min-height: 26px; padding: 2px 10px; font-size: 12px;" onclick="toggleAllEditorMetaBoxes(true)">Collapse All</button><button type="button" class="btn btn-secondary" style="min-height: 26px; padding: 2px 10px; font-size: 12px;" onclick="toggleAllEditorMetaBoxes(false)">Expand All</button><button type="button" class="btn btn-secondary" style="min-height: 26px; padding: 2px 10px; font-size: 12px;" onclick="resetEditorScreenOptions()">Reset Defaults</button></div></div>
-            <div style="margin-bottom: 12px;">
-                <div id="editorScreenOptionsCheckboxes" style="display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px;">
-                    <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="status_visibility" checked onchange="onEditorScreenOptionToggle('status_visibility', this.checked)" /> Publish</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="i18n" checked onchange="onEditorScreenOptionToggle('i18n', this.checked)" /> Language &amp; Translations</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="editorial_workflow" checked onchange="onEditorScreenOptionToggle('editorial_workflow', this.checked)" /> Editorial Workflow</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="page_attributes" checked onchange="onEditorScreenOptionToggle('page_attributes', this.checked)" /> Page Attributes</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="header_footer" checked onchange="onEditorScreenOptionToggle('header_footer', this.checked)" /> Header &amp; Footer</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="taxonomies" checked onchange="onEditorScreenOptionToggle('taxonomies', this.checked)" /> Categories &amp; Tags</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="discussion" checked onchange="onEditorScreenOptionToggle('discussion', this.checked)" /> Discussion</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="featured_image" checked onchange="onEditorScreenOptionToggle('featured_image', this.checked)" /> Featured Image</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="revisions" checked onchange="onEditorScreenOptionToggle('revisions', this.checked)" /> Revisions</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="excerpt" checked onchange="onEditorScreenOptionToggle('excerpt', this.checked)" /> Excerpt</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="structured_fields" checked onchange="onEditorScreenOptionToggle('structured_fields', this.checked)" /> Structured Fields</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="acf_settings" checked onchange="onEditorScreenOptionToggle('acf_settings', this.checked)" /> ACF Page Settings</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="custom_fields" checked onchange="onEditorScreenOptionToggle('custom_fields', this.checked)" /> Custom Fields</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" class="dp-screen-opt-cb" data-box-id="seo_studio" checked onchange="onEditorScreenOptionToggle('seo_studio', this.checked)" /> SEO &amp; Readability</label>
-                </div>
-            </div>
-            <div style="display: flex; align-items: center; gap: 18px; padding-top: 10px; border-top: 1px solid var(--rule); font-size: 13px;"><strong style="font-size: 13px; color: var(--ink);">Layout:</strong><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="radio" name="editorScreenLayoutCols" id="editorCols1" value="1" onchange="setEditorColumnLayout(1)" /> 1 Column</label><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;"><input type="radio" name="editorScreenLayoutCols" id="editorCols2" value="2" checked onchange="setEditorColumnLayout(2)" /> 2 Columns</label></div>
-        </div>
+        r#"{screen_options_panel}
         <div class="page-header">
             <div><h1 class="page-title">{title_label}</h1>{add_new_action_btn}{top_builder_btn}{duplicate_btn_html}</div>
         </div>
-        <form id="postForm" onsubmit="savePost(event)">
+        <form id="postForm" data-editor-mode="{editor_mode}" data-header-override="{initial_header_override}" data-footer-override="{initial_footer_override}" onsubmit="savePost(event)">
             <button type="submit" id="postFormSubmit" style="display: none;"></button>
             <input type="hidden" id="featured_media" value="{initial_featured_media}" />
             <div id="editorColumnsGrid" style="display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 20px; align-items: start;"><div id="editorMainColumn" style="display: flex; flex-direction: column; min-width: 0;">{editor_card}{structured_fields_card}{acf_card}{custom_fields_card}{seo_card}</div>{sidebar_html}</div>

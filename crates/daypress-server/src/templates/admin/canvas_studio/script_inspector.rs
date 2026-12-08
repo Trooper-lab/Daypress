@@ -38,17 +38,29 @@ function pageInspector() {
         html += sec("On wide screens",
             `<label class="cs-check"><input type="radio" name="cs-wide" value="scale"${centred ? "" : " checked"}> <span>Fill the window<br><span class="cs-muted">Scales up like the editor shows it, so full width stays full width</span></span></label>
              <label class="cs-check"><input type="radio" name="cs-wide" value="centre"${centred ? " checked" : ""}> <span>Stay at ${CS.W("desktop")} px, centred<br><span class="cs-muted">The background still reaches the screen edges</span></span></label>`);
-        const chrome = S.template !== "canvas";
+        const chrome = !CS.isBlankTemplate(S.template);
+        const tplVal = CS.canonicalTemplate(S.template);
+        const tplOpts = [
+            ["default", "Default Template"],
+            ["full-width", "Full-Width Clean Canvas"],
+            ["landing", "Landing Page Hero"],
+            ["editorial", "Editorial Longform"],
+            ["canvas", "Canvas (No Header / Footer)"]
+        ];
+        if (!tplOpts.some(([v]) => v === tplVal)) tplOpts.push([tplVal, tplVal]);
+        const settingsHref = `/d-admin/post?post=${encodeURIComponent(S.boot.postId)}&action=edit&post_type=${encodeURIComponent(S.boot.postType || "page")}`;
         html += sec("Site header and footer",
             `<label class="cs-check"><input type="checkbox" name="cs-chrome"${chrome ? " checked" : ""}> Show the site's header and footer</label>
-             <p class="cs-note" style="margin-top:8px">${chrome ? "The live page and preview show them around this canvas, which the editor doesn't. Turn this off for a page that is only the canvas." : "The page is only this canvas, as you see it here."}</p>`);
+             ${lab("Page template")}${sel('name="cs-template"', tplOpts, tplVal)}
+             <p class="cs-note" style="margin-top:8px">${chrome ? "The live page and preview show them around this canvas, which the editor doesn't. Turn this off for a page that is only the canvas." : "The page is only this canvas, as you see it here."}</p>
+             <p class="cs-note" style="margin-top:6px"><a class="cs-link" href="${settingsHref}">Page Settings (SEO, Header/Footer, i18n)</a></p>`);
     }
     html += sec("Mobile",
         `<label class="cs-check"><input type="radio" name="cs-mob" value="stack"${cv.data.mobile_stack ? " checked" : ""}> <span>Stack automatically<br><span class="cs-muted">One column, in page order</span></span></label>
          <label class="cs-check"><input type="radio" name="cs-mob" value="free"${cv.data.mobile_stack ? "" : " checked"}> <span>Arrange by hand<br><span class="cs-muted">Its own layout, scaled from desktop until you change it</span></span></label>
          <button class="cs-btn block" data-act="auto-mobile">Rebuild mobile layout from desktop</button>`);
     html += CS.pageMotionSection() + CS.pageInteractionSection();
-    if (S.hadOther) html += `<div class="cs-empty">This page also has DayStudio sections. They stay above the artboard on the live page.</div>`;
+    if (S.hadOther) html += `<div class="cs-empty">This page also has DayStudio sections. They stay above the artboard on the live page. <a class="cs-link" href="/d-admin/builder?post=${esc(S.boot.postId)}">Open in DayStudio</a></div>`;
     return html + `<div class="cs-empty">Add elements with + at the bottom left. Click one to change it, drag to move.</div>`;
 }
 
@@ -127,6 +139,7 @@ function multiInspector() {
 
 CS.renderInspector = () => {
     const host = $("#cs-inspector");
+    if (S.handoff) { host.hidden = true; host.innerHTML = ""; return; }
     if (host.contains(document.activeElement) && document.activeElement.matches("input:not([type=color]):not([type=checkbox]):not([type=radio]):not([type=range]), textarea")) {
         // Keep the field the user is typing in; refresh the frame numbers only.
         const b = S.sel.length === 1 && CS.box(S.sel[0]);

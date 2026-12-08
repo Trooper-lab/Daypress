@@ -1,10 +1,13 @@
 pub mod embeds;
+pub mod flatten;
 pub mod gallery;
 pub mod lists;
 pub mod mapper;
 pub mod parser;
 pub mod styles;
 pub mod theme_json;
+
+pub use flatten::layout_to_gutenberg_blocks;
 
 use mapper::map_gutenberg_block;
 use parser::{parse_gutenberg_tree, tokenize_gutenberg};

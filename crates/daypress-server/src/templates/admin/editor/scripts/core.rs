@@ -3,7 +3,7 @@
 pub fn render_core_script(
     site_title: &str,
     initial_id: &str,
-    has_visual_layout: bool,
+    _has_visual_layout: bool,
     initial_mode: &str,
 ) -> String {
     format!(
@@ -51,7 +51,9 @@ pub fn render_core_script(
                 }}
                 updateWordCount();
                 updateSerpPreview();
-                checkLocalDraftRecovery();
+                if (!isVisualLocked) {{
+                    checkLocalDraftRecovery();
+                }}
                 initEditorMetaBoxesAndScreenOptions();
             }});
 
@@ -292,38 +294,6 @@ pub fn render_core_script(
                     markDirty();
                 }}
             }});
-
-            const isVisualLocked = {has_visual_layout};
-
-            function switchToVisualBuilder() {{
-                if (activePostId && activePostId.length > 0) {{
-                    window.location.href = '/d-admin/builder?post=' + activePostId;
-                }} else {{
-                    alert('Please save this post first so we can initialize your visual layout.');
-                }}
-            }}
-
-            async function confirmSwitchToStandard() {{
-                if (!confirm("Are you sure you want to discard the visual layout?\n\nThis will unlock the standard text editor. Your compiled HTML text will be retained as base content.")) {{
-                    return;
-                }}
-                if (!activePostId) return;
-                try {{
-                    const res = await fetch('/wp-json/daypress/v1/layout/' + activePostId, {{
-                        method: 'DELETE'
-                    }});
-                    if (res.ok) {{
-                        showToast('✓ Visual layout discarded. Unlocking standard text editor...');
-                        setTimeout(() => {{
-                            window.location.reload();
-                        }}, 400);
-                    }} else {{
-                        showToast('Error removing layout', true);
-                    }}
-                }} catch(e) {{
-                    showToast('Network error: ' + e, true);
-                }}
-            }}
 
             function switchEditorMode(mode, silent) {{
                 if (mode === currentMode) return;

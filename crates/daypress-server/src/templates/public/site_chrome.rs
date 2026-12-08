@@ -36,14 +36,37 @@ pub fn brand_color(settings: &DaypressSettingsResponse) -> &str {
     }
 }
 
+/// Returns true when the template name represents a blank / frameless canvas template.
+pub fn is_blank_template_name(tpl: &str) -> bool {
+    matches!(
+        tpl.trim(),
+        "page-template-blank.php"
+            | "canvas"
+            | "elementor_canvas"
+            | "leeg.php"
+            | "page_templates/leeg.php"
+    )
+}
+
+/// Resolves the effective page template for SSR, honoring `post.template` (`_wp_page_template`)
+/// first and falling back to legacy `v1.0.6` `layout_json.root.data.page_template` when empty.
+pub fn effective_template(
+    post: Option<&DaypressPostResponse>,
+    raw_layout: Option<&str>,
+) -> String {
+    if let Some(p) = post {
+        let trimmed = p.template.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    daypress_ast::extract_legacy_root_page_template(raw_layout).unwrap_or_default()
+}
+
 /// Whether the post uses a blank/canvas template that renders without site header and footer.
 pub fn is_blank_template(post: Option<&DaypressPostResponse>) -> bool {
-    post.map(|p| {
-        p.template == "page-template-blank.php"
-            || p.template == "canvas"
-            || p.template == "elementor_canvas"
-    })
-    .unwrap_or(false)
+    post.map(|p| is_blank_template_name(&p.template))
+        .unwrap_or(false)
 }
 
 /// Class the public shell puts on `<html>`: `daystudio-theme-active` for imported Elementor/Divi

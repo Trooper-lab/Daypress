@@ -5,6 +5,7 @@
 pub mod box_model;
 pub mod canvas;
 pub mod drawers;
+pub mod handoff;
 pub mod inspector_base;
 pub mod inspector_controls;
 pub mod inspector_panels;
@@ -28,6 +29,7 @@ pub fn get_styles() -> &'static str {
             shell::CSS_SHELL,
             topbar::CSS_TOPBAR,
             canvas::CSS_CANVAS,
+            handoff::CSS_HANDOFF,
             overlays::CSS_OVERLAYS,
             drawers::CSS_DRAWERS,
             navigator::CSS_NAVIGATOR,

@@ -42,6 +42,19 @@ pub fn render_admin_bar(
                 "post" => "Post".to_string(),
                 other => escape_html(&format_cpt_title(other)),
             };
+            let (builder_href, builder_title, builder_label) = if post.editor_mode == "canvas" {
+                (
+                    format!("/d-admin/canvas?post={}", post.id),
+                    "Open in Canvas Studio",
+                    "Edit with Canvas Studio",
+                )
+            } else {
+                (
+                    format!("/d-admin/builder?post={}", post.id),
+                    "Open in DayStudio Visual Builder",
+                    "Edit with Visual Builder",
+                )
+            };
             format!(
                 r##"
                 <li id="wp-admin-bar-edit">
@@ -51,14 +64,17 @@ pub fn render_admin_bar(
                     </a>
                 </li>
                 <li id="wp-admin-bar-builder">
-                    <a class="ab-item ab-item-studio" href="/d-admin/builder?post={id}" title="Open in DayStudio Visual Builder">
+                    <a class="ab-item ab-item-studio" href="{builder_href}" title="{builder_title}">
                         <svg class="ab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
-                        <span>Edit with Visual Builder</span>
+                        <span>{builder_label}</span>
                     </a>
                 </li>
                 "##,
                 id = post.id,
-                label = label
+                label = label,
+                builder_href = builder_href,
+                builder_title = builder_title,
+                builder_label = builder_label
             )
         } else {
             let builder_href = if settings.page_on_front > 0 {

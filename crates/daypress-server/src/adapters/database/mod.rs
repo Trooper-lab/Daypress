@@ -23,6 +23,7 @@ pub mod options;
 pub mod password_resets;
 pub mod plugins_seo;
 pub mod post_ast;
+pub mod post_editor_mode;
 pub mod posts;
 pub mod posts_write;
 pub mod revisions;

@@ -19,6 +19,35 @@ pub fn get_markup(
     extra_head_assets: &str,
     layout_json_raw: &str,
 ) -> String {
+    get_markup_with_meta(
+        post_id,
+        post_title,
+        post_slug,
+        post_type,
+        site_title,
+        preview_header_html,
+        preview_footer_html,
+        extra_head_css,
+        extra_head_assets,
+        layout_json_raw,
+        "{}",
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn get_markup_with_meta(
+    post_id: i64,
+    post_title: &str,
+    post_slug: &str,
+    post_type: &str,
+    site_title: &str,
+    preview_header_html: &str,
+    preview_footer_html: &str,
+    extra_head_css: &str,
+    extra_head_assets: &str,
+    layout_json_raw: &str,
+    page_meta_json: &str,
+) -> String {
     let styles = get_styles();
     let scripts = get_scripts();
 
@@ -58,4 +87,5 @@ pub fn get_markup(
         .replace("__PREVIEW_HEADER_HTML__", preview_header_html)
         .replace("__PREVIEW_FOOTER_HTML__", preview_footer_html)
         .replace("__LAYOUT_JSON_RAW__", layout_json_raw)
+        .replace("__PAGE_META_JSON__", page_meta_json)
 }

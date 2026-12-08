@@ -330,6 +330,10 @@ fn daypress_v1_routes() -> Router<Database> {
                 .post(save_layout_handler)
                 .delete(delete_layout_handler),
         )
+        .route(
+            "/layout/{id}/to-blocks",
+            axum::routing::post(layout_to_blocks_handler),
+        )
         // Always-On Core Utility: 1-Click Duplicate Post / Page
         .route(
             "/revisions/{rev_id}/restore",

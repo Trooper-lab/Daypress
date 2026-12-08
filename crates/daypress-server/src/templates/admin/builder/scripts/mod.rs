@@ -30,6 +30,7 @@ pub mod inspector_core;
 pub mod inspector_effects;
 pub mod inspector_layout;
 pub mod inspector_page_settings;
+pub mod inspector_page_slots;
 pub mod inspector_styles;
 pub mod media_picker;
 pub mod modals;
@@ -80,6 +81,7 @@ pub fn get_scripts() -> &'static str {
             command_palette::JS_COMMAND_PALETTE,
             inspector_core::JS_INSPECTOR_CORE,
             inspector_page_settings::JS_INSPECTOR_PAGE_SETTINGS,
+            inspector_page_slots::JS_INSPECTOR_PAGE_SLOTS,
             inspector_controls::JS_INSPECTOR_CONTROLS,
             inspector_box_model::JS_INSPECTOR_BOX_MODEL,
             inspector_layout::JS_INSPECTOR_LAYOUT,

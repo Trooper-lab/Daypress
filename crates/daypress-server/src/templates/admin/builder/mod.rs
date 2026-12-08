@@ -72,7 +72,43 @@ pub fn render_builder_view_with_partials(
     let site = site_preview::build_site_preview(settings, post, &layout_json_raw, partials);
     let extra_head_assets = &settings.theme_assets_html;
 
-    markup::get_markup(
+    let effective_template = if !post.template.trim().is_empty() {
+        post.template.trim().to_string()
+    } else {
+        daypress_ast::extract_legacy_root_page_template(existing_layout_json).unwrap_or_default()
+    };
+    let header_override = post
+        .meta
+        .get("_np_header_override")
+        .and_then(|v| v.as_str())
+        .unwrap_or("inherit");
+    let footer_override = post
+        .meta
+        .get("_np_footer_override")
+        .and_then(|v| v.as_str())
+        .unwrap_or("inherit");
+    let page_meta_json = serde_json::json!({
+        "id": post.id,
+        "title": post.title.rendered,
+        "slug": post.slug,
+        "status": post.status,
+        "post_type": post.post_type,
+        "editor_mode": post.editor_mode,
+        "template": effective_template,
+        "seo_title": post.seo_title,
+        "seo_description": post.seo_description,
+        "seo_keyword": post.seo_keyword,
+        "seo_canonical": post.seo_canonical,
+        "seo_og_image": post.seo_og_image,
+        "seo_noindex": post.seo_noindex,
+        "header_override": header_override,
+        "footer_override": footer_override,
+    })
+    .to_string()
+    .replace("</", "<\\/")
+    .replace("<!--", "<\\!--");
+
+    markup::get_markup_with_meta(
         post_id,
         &post_title,
         &post_slug,
@@ -83,5 +119,6 @@ pub fn render_builder_view_with_partials(
         &site.scoped_css,
         extra_head_assets,
         &layout_json_raw,
+        &page_meta_json,
     )
 }

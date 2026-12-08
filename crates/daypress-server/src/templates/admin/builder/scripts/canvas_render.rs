@@ -64,6 +64,10 @@ pub const JS_CANVAS_RENDER: &str = r###"
         if (window.resetStateRules) window.resetStateRules();
 
         const state = window.DayStudioState;
+        if (window.evaluateHandoffGuard && window.evaluateHandoffGuard()) {
+            if (window.applyRootBodyStylesToCanvas) window.applyRootBodyStylesToCanvas();
+            return;
+        }
         if (!state.pageAst || !state.pageAst.root) return;
         if (window.applyRootBodyStylesToCanvas) window.applyRootBodyStylesToCanvas();
 
@@ -78,7 +82,7 @@ pub const JS_CANVAS_RENDER: &str = r###"
     window.renderCanvas = renderCanvas;
 
     function buildDomNode(node) {
-        if (!node) return null;
+        if (!node || node.type === "Canvas") return null;
         let el = null;
 
         if (window.isProWidget && window.isProWidget(node.type)) {

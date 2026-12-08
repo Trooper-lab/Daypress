@@ -19,11 +19,9 @@ pub struct SitePreview {
 }
 
 /// Templates that render the page without the global site header and footer.
-fn hides_site_chrome(post: &DaypressPostResponse) -> bool {
-    post.template == "page-template-blank.php"
-        || post.template == "canvas"
-        || post.template == "elementor_canvas"
-        || post.template == "leeg.php"
+fn hides_site_chrome(post: &DaypressPostResponse, layout_json: &str) -> bool {
+    let eff_tpl = site_chrome::effective_template(Some(post), Some(layout_json));
+    site_chrome::is_blank_template_name(&eff_tpl)
         || post.post_type == "template:header"
         || post.post_type == "template:footer"
         || post.post_type == "template:section_symbol"
@@ -36,7 +34,9 @@ pub fn build_site_preview(
     layout_json: &str,
     partials: Option<&ResolvedThemePartials>,
 ) -> SitePreview {
-    let hidden = hides_site_chrome(post);
+    let eff_tpl = site_chrome::effective_template(Some(post), Some(layout_json));
+    let is_blank = site_chrome::is_blank_template_name(&eff_tpl);
+    let hidden = hides_site_chrome(post, layout_json);
     // Visitors see the logged-out header ("Log In"), so the canvas previews that one.
     let header_html = if hidden {
         String::new()
@@ -49,7 +49,6 @@ pub fn build_site_preview(
         site_chrome::render_site_footer(settings, partials, false)
     };
 
-    let is_blank = site_chrome::is_blank_template(Some(post));
     let theme_probe = format!("{}{}", post.content.rendered, layout_json);
     let html_class = site_chrome::html_theme_class(settings, &theme_probe, is_blank);
 

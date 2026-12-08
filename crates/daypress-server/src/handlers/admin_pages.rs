@@ -127,7 +127,9 @@ pub async fn handle_admin_post_new(
     let categories = db.get_terms("category").unwrap_or_default();
     let tags = db.get_terms("post_tag").unwrap_or_default();
     let media = db.get_media_attachments().unwrap_or_default();
-    let has_visual_layout = existing_post.is_some();
+    let has_visual_layout = existing_post
+        .as_ref()
+        .is_some_and(|p| matches!(p.editor_mode.as_str(), "daystudio" | "canvas"));
     let taxonomies = db
         .get_taxonomies_for_post_type(&ptype, target_id)
         .unwrap_or_default();
@@ -167,7 +169,10 @@ pub async fn handle_admin_builder(
         if let Ok(Some(tpl)) = repo.get_by_id(tpl_id) {
             let layout_str =
                 serde_json::to_string(&tpl.layout).unwrap_or_else(|_| "{}".to_string());
-            let synth_post = super::admin_extra::template_to_builder_post(&tpl);
+            let mut synth_post = super::admin_extra::template_to_builder_post(&tpl);
+            if synth_post.editor_mode.trim().is_empty() {
+                synth_post.editor_mode = "daystudio".to_string();
+            }
             return Html(templates::render_builder_view(
                 &settings,
                 &synth_post,
@@ -211,7 +216,10 @@ pub async fn handle_admin_builder(
         None
     };
 
-    let post = post.unwrap_or_else(super::admin_extra::placeholder_builder_post);
+    let mut post = post.unwrap_or_else(super::admin_extra::placeholder_builder_post);
+    if post.editor_mode.trim().is_empty() {
+        post.editor_mode = "daystudio".to_string();
+    }
 
     let layout_opt = db.get_post_layout(post.id).unwrap_or(None);
     let partials = super::admin_extra::builder_theme_partials(&db, &settings, &post);

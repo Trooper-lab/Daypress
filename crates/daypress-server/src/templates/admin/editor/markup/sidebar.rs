@@ -21,6 +21,7 @@ pub struct SidebarParams<'a> {
     pub tpl_canvas_sel: &'a str,
     pub tpl_landing_sel: &'a str,
     pub tpl_editorial_sel: &'a str,
+    pub tpl_custom_opt: &'a str,
     pub initial_menu_order: i64,
     pub cat_checkboxes: &'a str,
     pub initial_tag_str: &'a str,
@@ -167,7 +168,7 @@ pub fn render_editor_sidebar(p: &SidebarParams) -> String {
                 <div class="day-card-body" style="padding: 0;">
                     <div id="minor-publishing" style="padding: 10px 12px 12px 12px;">
                         <div id="minor-publishing-actions" style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
-                            <button type="button" class="btn btn-secondary" style="font-size: 12px; height: 28px; min-height: 28px; padding: 0 10px;" onclick="document.getElementById('post_status').value='draft'; document.getElementById('postEditorForm').requestSubmit();">Save Draft</button>
+                            <button type="button" class="btn btn-secondary" style="font-size: 12px; height: 28px; min-height: 28px; padding: 0 10px;" onclick="document.getElementById('post_status').value='draft'; document.getElementById('postForm').requestSubmit();">Save Draft</button>
                             <button type="button" class="btn btn-secondary" style="font-size: 12px; height: 28px; min-height: 28px; padding: 0 10px;" onclick="window.open(document.getElementById('viewPageLink').href, '_blank')">Preview</button>
                         </div>
                         <div id="misc-publishing-actions" style="display: flex; flex-direction: column; gap: 8px; font-size: 13px; color: var(--ink);">
@@ -243,6 +244,7 @@ pub fn render_editor_sidebar(p: &SidebarParams) -> String {
                             <option value="canvas" {tpl_canvas_sel}>DayStudio Canvas (No Header/Footer)</option>
                             <option value="landing" {tpl_landing_sel}>Landing Page Hero</option>
                             <option value="editorial" {tpl_editorial_sel}>Editorial Longform</option>
+                            {tpl_custom_opt}
                         </select>
                     </div>
                     <div class="form-group" style="margin-bottom: 0;">
@@ -366,6 +368,7 @@ pub fn render_editor_sidebar(p: &SidebarParams) -> String {
         tpl_canvas_sel = p.tpl_canvas_sel,
         tpl_landing_sel = p.tpl_landing_sel,
         tpl_editorial_sel = p.tpl_editorial_sel,
+        tpl_custom_opt = p.tpl_custom_opt,
         initial_menu_order = p.initial_menu_order,
         taxonomies_section = taxonomies_section,
         comment_open_checked = p.comment_open_checked,

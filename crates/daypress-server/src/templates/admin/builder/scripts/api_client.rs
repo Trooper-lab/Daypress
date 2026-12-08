@@ -10,6 +10,10 @@ pub const JS_API_CLIENT: &str = r###"
         // -------------------------------------------------------------
         async saveLayout() {
             const state = window.DayStudioState;
+            if (state.isHandoffLocked || (window.isCanvasHandoffActive && window.isCanvasHandoffActive())) {
+                if (window.showToast) window.showToast("This page is owned by Canvas Studio — open in Canvas Studio to save");
+                return;
+            }
             if (state.isSaving) return;
             state.isSaving = true;
 
@@ -53,19 +57,43 @@ pub const JS_API_CLIENT: &str = r###"
                 if (res.ok) {
                     if (state.currentContext.type !== "template" && state.pageMetaDirty && state.postId > 0) {
                         const rootData = (state.pageAst && state.pageAst.root && state.pageAst.root.data) || {};
-                        const wpRestCollection = state.postType === "post" ? "posts" : "pages";
-                        await fetch(`/wp-json/wp/v2/${wpRestCollection}/${state.postId}`, {
+                        const pt = String(state.postType || "page");
+                        const wpRestCollection = pt === "post" ? "posts" : (pt === "page" ? "pages" : pt);
+                        const rawTpl = rootData.page_template;
+                        const templateVal = (rawTpl === undefined || rawTpl === null || rawTpl === "default") ? "" : String(rawTpl);
+                        const metaRes = await fetch(`/wp-json/wp/v2/${wpRestCollection}/${state.postId}`, {
                             method: "POST",
                             headers: { "Content-Type": "application/json", "X-WP-Nonce": restNonce() },
                             credentials: "include",
                             body: JSON.stringify({
                                 title: state.currentContext.title,
                                 slug: state.currentContext.slug,
-                                status: rootData.status || "publish",
-                                excerpt: rootData.seo_description || ""
+                                status: rootData.status || (state.pageMeta && state.pageMeta.status) || "publish",
+                                template: templateVal,
+                                seo_title: rootData.seo_title || "",
+                                seo_description: rootData.seo_description || "",
+                                seo_keyword: rootData.focus_keyword || "",
+                                seo_canonical: rootData.canonical_url || "",
+                                seo_og_image: rootData.og_image || "",
+                                seo_noindex: Boolean(rootData.noindex)
                             })
-                        }).catch(() => {});
-                        state.pageMetaDirty = false;
+                        }).catch(() => null);
+                        if (metaRes && metaRes.ok) {
+                            const savedPost = await metaRes.json().catch(() => null);
+                            if (savedPost && state.pageMeta) {
+                                state.pageMeta.title = (savedPost.title && savedPost.title.rendered) || state.currentContext.title;
+                                state.pageMeta.slug = savedPost.slug || state.currentContext.slug;
+                                state.pageMeta.status = savedPost.status || rootData.status || "publish";
+                                state.pageMeta.template = savedPost.template !== undefined ? savedPost.template : templateVal;
+                                state.pageMeta.seo_title = savedPost.seo_title || "";
+                                state.pageMeta.seo_description = savedPost.seo_description || "";
+                                state.pageMeta.seo_keyword = savedPost.seo_keyword || "";
+                                state.pageMeta.seo_canonical = savedPost.seo_canonical || "";
+                                state.pageMeta.seo_og_image = savedPost.seo_og_image || "";
+                                state.pageMeta.seo_noindex = Boolean(savedPost.seo_noindex);
+                            }
+                            state.pageMetaDirty = false;
+                        }
                     }
                     window.markDirty(false);
                     if (btnSaveText) btnSaveText.textContent = "Publish";
@@ -193,6 +221,13 @@ pub const JS_API_CLIENT: &str = r###"
             return await res.json();
         },
 
+        async getPost(postId, postType) {
+            const col = postType === "post" ? "posts" : (postType === "page" || !postType ? "pages" : postType);
+            const res = await fetch(`/wp-json/wp/v2/${col}/${postId}`, { credentials: "include" });
+            if (!res.ok) throw new Error("Failed to load post " + postId);
+            return await res.json();
+        },
+
         async createQuickPage(title) {
             const res = await fetch("/wp-json/wp/v2/pages", {
                 method: "POST",
@@ -201,6 +236,22 @@ pub const JS_API_CLIENT: &str = r###"
                 body: JSON.stringify({ title: title || "New Page", status: "publish" })
             });
             if (!res.ok) throw new Error("Failed to create page");
+            return await res.json();
+        },
+
+        async createQuickCanvasPage(title) {
+            const res = await fetch("/wp-json/wp/v2/pages", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-WP-Nonce": restNonce() },
+                credentials: "include",
+                body: JSON.stringify({
+                    title: title || "New Canvas Page",
+                    content: "",
+                    status: "publish",
+                    editor_mode: "canvas"
+                })
+            });
+            if (!res.ok) throw new Error("Failed to create Canvas page");
             return await res.json();
         }
     };

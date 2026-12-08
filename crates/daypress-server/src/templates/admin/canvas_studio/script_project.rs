@@ -13,6 +13,7 @@ const ICON = {
 S.description = S.boot.description || "";
 S.password = S.boot.password || "";
 S.template = S.boot.template || "";
+S.prevTemplate = S.boot.prevTemplate || "";
 
 // ---------------------------------------------------------------- devices
 const ownCount = bp => S.canvas.children.filter(n => n.styles[bp] && Object.keys(n.styles[bp]).length).length;
@@ -51,6 +52,10 @@ CS.renderProject = () => {
     const pub = $("#cs-publish");
     pub.textContent = live ? "Unpublish" : "Publish";
     pub.classList.toggle("is-live", live);
+    const fullSettings = $("#cs-full-settings");
+    if (fullSettings) {
+        fullSettings.href = `/d-admin/post?post=${encodeURIComponent(S.boot.postId)}&action=edit&post_type=${encodeURIComponent(S.boot.postType || "page")}`;
+    }
 };
 async function saveMeta(fields, okMsg) {
     try {
