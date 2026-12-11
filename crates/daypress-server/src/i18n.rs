@@ -21,7 +21,21 @@ pub const PRESET_LANGUAGES: &[(&str, &str, &str, &str, bool)] = &[
     ("en", "English", "English", "🇺🇸", false),
     ("de", "German", "Deutsch", "🇩🇪", false),
     ("nl", "Dutch", "Nederlands", "🇳🇱", false),
+    (
+        "nl-be",
+        "Dutch (Belgium)",
+        "Nederlands (België)",
+        "🇧🇪",
+        false,
+    ),
     ("fr", "French", "Français", "🇫🇷", false),
+    (
+        "fr-be",
+        "French (Belgium)",
+        "Français (Belgique)",
+        "🇧🇪",
+        false,
+    ),
     ("es", "Spanish", "Español", "🇪🇸", false),
     ("it", "Italian", "Italiano", "🇮🇹", false),
     ("pt", "Portuguese", "Português", "🇵🇹", false),
@@ -41,7 +55,9 @@ pub fn preset_language_info(code: &str) -> (&'static str, &'static str, &'static
         "en_gb" | "en-gb" => ("en_GB", "English (UK)", "🇬🇧", false),
         "de" | "de_de" | "de-de" => ("de_DE", "Deutsch", "🇩🇪", false),
         "nl" | "nl_nl" | "nl-nl" => ("nl_NL", "Nederlands", "🇳🇱", false),
+        "nl-be" | "nl_be" => ("nl_BE", "Nederlands (België)", "🇧🇪", false),
         "fr" | "fr_fr" | "fr-fr" => ("fr_FR", "Français", "🇫🇷", false),
+        "fr-be" | "fr_be" => ("fr_BE", "Français (Belgique)", "🇧🇪", false),
         "es" | "es_es" | "es-es" => ("es_ES", "Español", "🇪🇸", false),
         "it" | "it_it" | "it-it" => ("it_IT", "Italiano", "🇮🇹", false),
         "pt" | "pt_pt" | "pt_br" => ("pt_PT", "Português", "🇵🇹", false),
@@ -53,6 +69,35 @@ pub fn preset_language_info(code: &str) -> (&'static str, &'static str, &'static
         "ar" => ("ar", "العربية", "🇸🇦", true),
         "he" | "he_il" => ("he_IL", "עברית", "🇮🇱", true),
         _ => ("en_US", "Language", "🌐", false),
+    }
+}
+
+/// Formats a language code or WordPress locale (`"nl-be"`, `"nl_BE"`, `"en_US"`, `"nl"`)
+/// into canonical BCP-47 form (`"nl-BE"`, `"en-US"`, `"nl"`).
+pub fn canonical_bcp47_lang(raw: &str) -> String {
+    let trimmed = raw.trim().replace('_', "-");
+    if trimmed.is_empty() {
+        return "en".to_string();
+    }
+    let mut parts = Vec::new();
+    for (idx, seg) in trimmed.split('-').filter(|s| !s.is_empty()).enumerate() {
+        if idx == 0 {
+            parts.push(seg.to_ascii_lowercase());
+        } else if seg.len() == 2 && seg.chars().all(|c| c.is_ascii_alphabetic()) {
+            parts.push(seg.to_ascii_uppercase());
+        } else if seg.len() == 4 && seg.chars().all(|c| c.is_ascii_alphabetic()) {
+            let mut chs = seg.chars();
+            let first = chs.next().map(|c| c.to_ascii_uppercase()).unwrap_or('a');
+            let rest: String = chs.map(|c| c.to_ascii_lowercase()).collect();
+            parts.push(format!("{first}{rest}"));
+        } else {
+            parts.push(seg.to_ascii_lowercase());
+        }
+    }
+    if parts.is_empty() {
+        "en".to_string()
+    } else {
+        parts.join("-")
     }
 }
 
@@ -340,5 +385,31 @@ pub fn t<'a>(locale_or_code: &str, key: &'a str) -> &'a str {
         ("es", "Save Changes") => "Guardar cambios",
 
         _ => key,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_nl_be_fr_be_presets_and_canonical_bcp47() {
+        assert!(PRESET_LANGUAGES.iter().any(|(c, ..)| *c == "nl-be"));
+        assert!(PRESET_LANGUAGES.iter().any(|(c, ..)| *c == "fr-be"));
+
+        let (loc_nlbe, name_nlbe, _, rtl_nlbe) = preset_language_info("nl-be");
+        assert_eq!(loc_nlbe, "nl_BE");
+        assert_eq!(name_nlbe, "Nederlands (België)");
+        assert!(!rtl_nlbe);
+
+        let (loc_frbe, name_frbe, _, rtl_frbe) = preset_language_info("fr-be");
+        assert_eq!(loc_frbe, "fr_BE");
+        assert_eq!(name_frbe, "Français (Belgique)");
+        assert!(!rtl_frbe);
+
+        assert_eq!(canonical_bcp47_lang("nl-be"), "nl-BE");
+        assert_eq!(canonical_bcp47_lang("fr_BE"), "fr-BE");
+        assert_eq!(canonical_bcp47_lang("nl"), "nl");
+        assert_eq!(canonical_bcp47_lang("en_US"), "en-US");
     }
 }

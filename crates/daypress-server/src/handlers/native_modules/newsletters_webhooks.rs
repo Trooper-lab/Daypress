@@ -605,18 +605,22 @@ pub async fn handle_admin_webhooks(State(db): State<Database>) -> Html<String> {
                         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
                             <div>
                                 <label class="form-label">Payload Preset</label>
-                                <select id="whPreset" class="form-input">
+                                <select id="whPreset" class="form-input" onchange="updateWebhookPresetHint()">
                                     <option value="generic">Generic JSON + HMAC</option>
                                     <option value="slack">Slack Incoming Webhook</option>
                                     <option value="discord">Discord Webhook</option>
                                     <option value="hubspot">HubSpot / CRM</option>
                                     <option value="zapier">Zapier / Make</option>
+                                    <option value="gohighlevel">GoHighLevel / LeadConnector</option>
                                 </select>
                             </div>
                             <div>
                                 <label class="form-label">Events (comma-separated)</label>
                                 <input type="text" id="whEvents" class="form-input" value="post.published,form.submitted,subscriber.confirmed" />
                             </div>
+                        </div>
+                        <div id="whPresetHint" style="font-size:12px;color:var(--ink-muted);background:var(--paper-raised);border:1px solid var(--rule);padding:8px 10px;">
+                            Sends signed JSON payloads with <code>X-Daypress-Signature-256</code>. Choose <strong>GoHighLevel / LeadConnector</strong> for Inbound Webhook workflow triggers (use <a href="/d-admin/options-privacy" style="color:var(--press);">Privacy &amp; Secrets</a> for native LeadConnector v2 contact upsert + notes).
                         </div>
                         <button type="button" class="btn btn-primary" onclick="createWebhook()">Register Webhook</button>
                     </div>
@@ -658,6 +662,21 @@ pub async fn handle_admin_webhooks(State(db): State<Database>) -> Html<String> {
                     showToast('Shortlink removed');
                     setTimeout(() => window.location.reload(), 300);
                 }}
+            }}
+
+            function updateWebhookPresetHint() {{
+                const preset = document.getElementById('whPreset').value;
+                const hint = document.getElementById('whPresetHint');
+                if (!hint) return;
+                const hints = {{
+                    generic: 'Generic JSON + HMAC-SHA256 via <code>X-Daypress-Signature-256</code>.',
+                    slack: 'Formats <code>text</code> summary blocks for Slack Incoming Webhooks.',
+                    discord: 'Formats <code>content</code> messages for Discord Webhook URLs.',
+                    hubspot: 'Structured JSON payload for HubSpot workflow webhooks.',
+                    zapier: 'Structured JSON payload for Zapier Catch Hook &amp; Make scenarios.',
+                    gohighlevel: 'GoHighLevel / LeadConnector Inbound Webhook trigger payload (<code>X-Daypress-Signature-256</code>). For direct LeadConnector v2 Contact Upsert + Notes + Retry Queue, configure GHL secrets under <a href="/d-admin/options-privacy" style="color:var(--press);">Privacy &amp; Secrets</a> and enable GHL in FormStudio.'
+                }};
+                hint.innerHTML = hints[preset] || hints.generic;
             }}
 
             async function createWebhook() {{

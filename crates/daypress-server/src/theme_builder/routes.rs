@@ -135,6 +135,10 @@ pub async fn create_template_handler(
             "Template title cannot be empty".to_string(),
         ));
     }
+    if let Some(ref raw_layout) = payload.layout_json {
+        super::repository::validate_layout_json_value(raw_layout)
+            .map_err(|e| AppError::BadRequest(format!("Invalid layout_json: {e}")))?;
+    }
     let repo = ThemeTemplateRepository::from_database(&db);
     let record = repo.create(&payload)?;
     db.invalidate_hot_cache("theme_template_created");
@@ -159,6 +163,10 @@ pub async fn update_template_handler(
     AxPath(id): AxPath<i64>,
     Json(payload): Json<UpdateTemplateRequest>,
 ) -> Result<Json<ThemeTemplateRecord>, AppError> {
+    if let Some(ref raw_layout) = payload.layout_json {
+        super::repository::validate_layout_json_value(raw_layout)
+            .map_err(|e| AppError::BadRequest(format!("Invalid layout_json: {e}")))?;
+    }
     let repo = ThemeTemplateRepository::from_database(&db);
     let updated = repo
         .update(id, &payload)?
@@ -307,4 +315,179 @@ fn build_request_context(
     }
 
     Ok(ctx)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::db::Database;
+    use crate::models::{CreateRedirectRequest, FormSettings, PrivacySettings};
+    use axum::{
+        body::Body,
+        http::{header, Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn test_template_routes_reject_invalid_layout_json_400_and_rewrite_200_and_dp_lead_guard()
+    {
+        let db = Database::new_in_memory().expect("in-memory db");
+
+        // 1. Seed admin auth cookie for /wp-json/daypress/v1/templates
+        let secret = db.get_auth_secret().expect("auth secret");
+        let token = crate::auth::create_jwt_token(1, "admin", "http://localhost:8090", &secret, 1);
+
+        let app = crate::create_app(db.clone());
+        let bad_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/wp-json/daypress/v1/templates")
+                    .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "title": "Bad Template",
+                            "template_type": "header",
+                            "layout_json": { "not": "a valid DaypressLayout" }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST);
+
+        // 2. Test rewrite_200 targeting front page (must return 200 OK without 301 redirect!)
+        let home_page = db
+            .create_post(&crate::models::CreatePostRequest {
+                title: "Home".to_string(),
+                slug: Some("home".to_string()),
+                content: "<p>Home Content</p>".to_string(),
+                status: "publish".to_string(),
+                post_type: "page".to_string(),
+                ..Default::default()
+            })
+            .expect("create home");
+        db.set_option("show_on_front", "page").unwrap();
+        db.set_option("page_on_front", &home_page.id.to_string())
+            .unwrap();
+
+        db.create_redirect(&CreateRedirectRequest {
+            source_path: "/".to_string(),
+            target_url: "/home/".to_string(),
+            status_code: 301,
+            match_type: "exact".to_string(),
+            query_match: "variant=brochure".to_string(),
+            preserve_query: false,
+            action_type: "rewrite_200".to_string(),
+        })
+        .expect("create rewrite_200");
+
+        let rw_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/?variant=brochure")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rw_resp.status(), StatusCode::OK);
+        let rw_body = String::from_utf8_lossy(
+            &axum::body::to_bytes(rw_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .to_string();
+        assert!(rw_body.contains("Home Content"));
+
+        // 3. Test dp_lead thank-you guard & Permissions-Policy
+        db.update_privacy_settings(&PrivacySettings {
+            permissions_policy_payment_origins: vec![
+                "self".to_string(),
+                "https://buswhisky.com".to_string(),
+            ],
+            ..Default::default()
+        })
+        .expect("update privacy");
+
+        let ty_page = db
+            .create_post(&crate::models::CreatePostRequest {
+                title: "Bedankt".to_string(),
+                slug: Some("bedankt".to_string()),
+                content: "<p>Bedankt voor uw aanvraag</p>".to_string(),
+                status: "publish".to_string(),
+                post_type: "page".to_string(),
+                ..Default::default()
+            })
+            .expect("create bedankt");
+        db.save_form_record(&crate::models::CreateFormRequest {
+            id: Some(5),
+            title: "TY Form".to_string(),
+            fields: vec![],
+            settings: FormSettings {
+                redirect_url: "/bedankt/".to_string(),
+                thankyou_guard_enabled: true,
+                ..Default::default()
+            },
+        })
+        .expect("save form");
+
+        // Missing dp_lead -> 302 to /
+        let unauth_ty = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/bedankt/")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(unauth_ty.status(), StatusCode::FOUND);
+        assert_eq!(unauth_ty.headers().get(header::LOCATION).unwrap(), "/");
+
+        // Valid dp_lead -> 200 OK with Cache-Control: no-store, private & Permissions-Policy
+        let lead_tok = db.create_thankyou_token(5, ty_page.id, 900).expect("token");
+        let ok_ty = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/bedankt/?dp_lead={lead_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(ok_ty.status(), StatusCode::OK);
+        assert_eq!(
+            ok_ty.headers().get(header::CACHE_CONTROL).unwrap(),
+            "no-store, private"
+        );
+        let pp = ok_ty
+            .headers()
+            .get("permissions-policy")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(
+            pp.contains(r#"payment=(self "https://buswhisky.com")"#),
+            "{pp}"
+        );
+
+        // Replay of consumed dp_lead -> 302 to /
+        let replay_ty = app
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/bedankt/?dp_lead={lead_tok}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(replay_ty.status(), StatusCode::FOUND);
+    }
 }

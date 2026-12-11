@@ -1331,7 +1331,107 @@ fn url_encode_component(raw: &str) -> String {
     out
 }
 
-fn apply_baseline_security_headers(resp: &mut axum::response::Response) {
+fn format_payment_permissions_policy(origins: &[String]) -> String {
+    let mut parts = Vec::new();
+    for raw in origins {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+            continue;
+        }
+        if trimmed.eq_ignore_ascii_case("self") {
+            parts.push("self".to_string());
+        } else if trimmed == "*" {
+            parts.push("*".to_string());
+        } else if (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+            && !trimmed.chars().any(|c| {
+                c.is_control() || matches!(c, '"' | '\'' | ';' | ',' | '(' | ')' | '\\' | ' ')
+            })
+        {
+            parts.push(format!("\"{trimmed}\""));
+        }
+    }
+    let payment_expr = if parts.is_empty() {
+        "payment=()".to_string()
+    } else {
+        format!("payment=({})", parts.join(" "))
+    };
+    format!("camera=(), microphone=(), geolocation=(), {payment_expr}")
+}
+
+fn format_csp_with_extra(extra_directives: &str) -> String {
+    let base = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
+    let clean_extra: String = extra_directives
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let trimmed = clean_extra.trim().trim_matches(';').trim();
+    if trimmed.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}; {trimmed}")
+    }
+}
+
+fn is_static_asset_path(path: &str) -> bool {
+    path.starts_with("/static/")
+        || path.starts_with("/uploads/")
+        || path.starts_with("/wp-content/")
+}
+
+fn is_html_response(resp: &axum::response::Response) -> bool {
+    resp.headers()
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().contains("text/html"))
+}
+
+fn resolve_cached_privacy_headers(db: &Database) -> (String, String) {
+    use std::collections::HashMap;
+    use std::sync::{Arc, OnceLock, RwLock};
+
+    static CACHE: OnceLock<RwLock<HashMap<usize, (u64, String, String)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    let db_key = Arc::as_ptr(&db.hot_cache) as usize;
+    let inval_epoch = db.hot_cache.stats(false).invalidations;
+
+    if let Ok(guard) = cache.read() {
+        if let Some((epoch, perm, csp)) = guard.get(&db_key) {
+            if *epoch == inval_epoch {
+                return (perm.clone(), csp.clone());
+            }
+        }
+    }
+
+    let payment_origins = match db.get_option("daypress_permissions_policy_payment_origins") {
+        Ok(Some(raw)) if !raw.trim().is_empty() => {
+            serde_json::from_str::<Vec<String>>(&raw).unwrap_or_else(|_| vec!["self".to_string()])
+        }
+        _ => vec!["self".to_string()],
+    };
+    let extra_csp = db
+        .get_option("daypress_extra_csp_directives")
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+
+    let perm = format_payment_permissions_policy(&payment_origins);
+    let csp = format_csp_with_extra(&extra_csp);
+
+    if let Ok(mut guard) = cache.write() {
+        if guard.len() > 256 {
+            guard.clear();
+        }
+        guard.insert(db_key, (inval_epoch, perm.clone(), csp.clone()));
+    }
+
+    (perm, csp)
+}
+
+fn apply_security_headers_with_policy(
+    resp: &mut axum::response::Response,
+    permissions_policy: &str,
+    csp: &str,
+) {
     let headers = resp.headers_mut();
     if !headers.contains_key(axum::http::header::X_CONTENT_TYPE_OPTIONS) {
         if let Ok(v) = "nosniff".parse() {
@@ -1349,7 +1449,7 @@ fn apply_baseline_security_headers(resp: &mut axum::response::Response) {
         }
     }
     if !headers.contains_key("permissions-policy") {
-        if let Ok(v) = "camera=(), microphone=(), geolocation=(), payment=()".parse() {
+        if let Ok(v) = permissions_policy.parse() {
             headers.insert("permissions-policy", v);
         }
     }
@@ -1359,10 +1459,18 @@ fn apply_baseline_security_headers(resp: &mut axum::response::Response) {
         }
     }
     if !headers.contains_key(axum::http::header::CONTENT_SECURITY_POLICY) {
-        if let Ok(v) = "frame-ancestors 'self'; base-uri 'self'; object-src 'none'".parse() {
+        if let Ok(v) = csp.parse() {
             headers.insert(axum::http::header::CONTENT_SECURITY_POLICY, v);
         }
     }
+}
+
+fn apply_baseline_security_headers(resp: &mut axum::response::Response) {
+    apply_security_headers_with_policy(
+        resp,
+        "camera=(), microphone=(), geolocation=(), payment=(self)",
+        "frame-ancestors 'self'; base-uri 'self'; object-src 'none'",
+    );
 }
 
 /// Axum middleware: every admin screen and `/d-admin/api/*` endpoint requires a valid,
@@ -1379,7 +1487,12 @@ pub async fn admin_session_gate(
     let path = req.uri().path().to_string();
     if !path_requires_admin_session(&path) {
         let mut resp = next.run(req).await;
-        apply_baseline_security_headers(&mut resp);
+        if !is_static_asset_path(&path) && is_html_response(&resp) {
+            let (perm, csp) = resolve_cached_privacy_headers(&db);
+            apply_security_headers_with_policy(&mut resp, &perm, &csp);
+        } else {
+            apply_baseline_security_headers(&mut resp);
+        }
         return resp;
     }
 
@@ -1661,5 +1774,25 @@ mod tests {
             Some("127.0.0.1:19001"),
             Some("grezzo.onlyforward.daypress.dev"),
         ));
+    }
+
+    #[test]
+    fn test_permissions_policy_payment_origins_formatting() {
+        assert_eq!(
+            format_payment_permissions_policy(&["self".to_string()]),
+            "camera=(), microphone=(), geolocation=(), payment=(self)"
+        );
+        assert_eq!(
+            format_payment_permissions_policy(&[
+                "self".to_string(),
+                "https://buswhisky.com".to_string(),
+                "https://bad;evil.com".to_string()
+            ]),
+            r#"camera=(), microphone=(), geolocation=(), payment=(self "https://buswhisky.com")"#
+        );
+        assert_eq!(
+            format_payment_permissions_policy(&[]),
+            "camera=(), microphone=(), geolocation=(), payment=()"
+        );
     }
 }

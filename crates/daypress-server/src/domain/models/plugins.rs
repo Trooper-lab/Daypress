@@ -1,14 +1,53 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+pub fn default_redirect_match_type() -> String {
+    "exact".to_string()
+}
+
+pub fn default_redirect_action_type() -> String {
+    "redirect".to_string()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RedirectRule {
     pub id: i64,
     pub source_path: String,
     pub target_url: String,
+    #[serde(default = "super::import::default_redirect_code")]
     pub status_code: i64,
+    #[serde(default)]
     pub hits: i64,
+    #[serde(default = "default_true_bool")]
     pub active: bool,
+    #[serde(default)]
     pub created_at: String,
+    #[serde(default = "default_redirect_match_type")]
+    pub match_type: String,
+    #[serde(default)]
+    pub query_match: String,
+    #[serde(default = "default_true_bool")]
+    pub preserve_query: bool,
+    #[serde(default = "default_redirect_action_type")]
+    pub action_type: String,
+}
+
+impl Default for RedirectRule {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            source_path: String::new(),
+            target_url: String::new(),
+            status_code: 301,
+            hits: 0,
+            active: true,
+            created_at: String::new(),
+            match_type: default_redirect_match_type(),
+            query_match: String::new(),
+            preserve_query: true,
+            action_type: default_redirect_action_type(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -17,6 +56,28 @@ pub struct CreateRedirectRequest {
     pub target_url: String,
     #[serde(default = "super::import::default_redirect_code")]
     pub status_code: i64,
+    #[serde(default = "default_redirect_match_type")]
+    pub match_type: String,
+    #[serde(default)]
+    pub query_match: String,
+    #[serde(default = "default_true_bool")]
+    pub preserve_query: bool,
+    #[serde(default = "default_redirect_action_type")]
+    pub action_type: String,
+}
+
+impl Default for CreateRedirectRequest {
+    fn default() -> Self {
+        Self {
+            source_path: String::new(),
+            target_url: String::new(),
+            status_code: 301,
+            match_type: default_redirect_match_type(),
+            query_match: String::new(),
+            preserve_query: true,
+            action_type: default_redirect_action_type(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -98,6 +159,80 @@ pub struct ConditionalEmailRoute {
     pub recipient_email: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct FormOptionMeta {
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub badge: String,
+    #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ThresholdTrigger {
+    #[serde(default)]
+    pub match_value: String,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub error_message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct FieldThresholdRule {
+    #[serde(default)]
+    pub depends_on_field: String,
+    #[serde(default)]
+    pub triggers: Vec<ThresholdTrigger>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct GhlTagRule {
+    #[serde(default)]
+    pub source_page_slug: Option<String>,
+    #[serde(default)]
+    pub field_name: Option<String>,
+    #[serde(default)]
+    pub field_value: Option<String>,
+    #[serde(default)]
+    pub field_tag_prefix: Option<String>,
+    #[serde(default)]
+    pub tag: String,
+    #[serde(default)]
+    pub rule_type: Option<String>,
+}
+
+pub fn default_font_weight() -> String {
+    "400".to_string()
+}
+
+pub fn default_font_style() -> String {
+    "normal".to_string()
+}
+
+pub fn default_font_format() -> String {
+    "woff2".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct CustomFontFace {
+    #[serde(default)]
+    pub family: String,
+    #[serde(default = "default_font_weight")]
+    pub weight: String,
+    #[serde(default = "default_font_style")]
+    pub style: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default = "default_font_format")]
+    pub format: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FormFieldSchema {
     pub name: String,
@@ -132,6 +267,38 @@ pub struct FormFieldSchema {
     pub accept_extensions: String,
     #[serde(default = "default_max_file_size_mb")]
     pub max_file_size_mb: u32,
+    #[serde(default)]
+    pub option_scores: HashMap<String, i32>,
+    #[serde(default)]
+    pub option_meta: HashMap<String, FormOptionMeta>,
+    #[serde(default)]
+    pub max_name: Option<String>,
+    #[serde(default)]
+    pub default_max_value: Option<String>,
+    #[serde(default)]
+    pub unit_prefix: String,
+    #[serde(default)]
+    pub unit_suffix: String,
+    #[serde(default)]
+    pub prefix_addon: String,
+    #[serde(default)]
+    pub auto_advance: bool,
+    #[serde(default)]
+    pub pattern_regex: String,
+    #[serde(default)]
+    pub pattern_error: String,
+    #[serde(default)]
+    pub min_length: Option<usize>,
+    #[serde(default)]
+    pub max_length: Option<usize>,
+    #[serde(default)]
+    pub validator_preset: String,
+    #[serde(default)]
+    pub threshold_rule: Option<FieldThresholdRule>,
+    #[serde(default)]
+    pub ghl_custom_field_key: String,
+    #[serde(default)]
+    pub ghl_custom_field_id: String,
 }
 
 pub fn default_max_file_size_mb() -> u32 {
@@ -170,6 +337,22 @@ impl Default for FormFieldSchema {
             step_increment: None,
             accept_extensions: String::new(),
             max_file_size_mb: default_max_file_size_mb(),
+            option_scores: HashMap::new(),
+            option_meta: HashMap::new(),
+            max_name: None,
+            default_max_value: None,
+            unit_prefix: String::new(),
+            unit_suffix: String::new(),
+            prefix_addon: String::new(),
+            auto_advance: false,
+            pattern_regex: String::new(),
+            pattern_error: String::new(),
+            min_length: None,
+            max_length: None,
+            validator_preset: String::new(),
+            threshold_rule: None,
+            ghl_custom_field_key: String::new(),
+            ghl_custom_field_id: String::new(),
         }
     }
 }
@@ -217,6 +400,41 @@ pub struct FormSettings {
     pub captcha_site_key: String,
     #[serde(default)]
     pub captcha_secret_key: String,
+    // --- v1.2 Funnel, Scoring, Tracking & GoHighLevel CRM Extensions ---
+    #[serde(default = "default_redirect_mode")]
+    pub redirect_mode: String,
+    #[serde(default)]
+    pub thankyou_guard_enabled: bool,
+    #[serde(default)]
+    pub lead_scoring_enabled: bool,
+    #[serde(default = "default_lead_score_formula")]
+    pub lead_score_formula: String,
+    #[serde(default)]
+    pub conversion_event_name: String,
+    #[serde(default)]
+    pub gtag_send_to: String,
+    #[serde(default)]
+    pub fbq_event_name: String,
+    #[serde(default)]
+    pub adflow_lead_label: String,
+    #[serde(default)]
+    pub ghl_enabled: bool,
+    #[serde(default)]
+    pub ghl_dry_run: bool,
+    #[serde(default = "default_ghl_api_version")]
+    pub ghl_api_version: String,
+    #[serde(default)]
+    pub ghl_static_tags: Vec<String>,
+    #[serde(default)]
+    pub ghl_tag_rules: Vec<GhlTagRule>,
+    #[serde(default)]
+    pub ghl_standard_field_map: HashMap<String, String>,
+    #[serde(default)]
+    pub ghl_attribution_field_map: HashMap<String, String>,
+    #[serde(default)]
+    pub ghl_note_template: String,
+    #[serde(default)]
+    pub ghl_base_url_override: Option<String>,
 }
 
 pub fn default_submit_label() -> String {
@@ -237,6 +455,18 @@ pub fn default_rate_limit_per_min() -> u32 {
 
 pub fn default_captcha_provider() -> String {
     "none".to_string()
+}
+
+pub fn default_redirect_mode() -> String {
+    "ajax".to_string()
+}
+
+pub fn default_lead_score_formula() -> String {
+    "sum_clamped_1_10".to_string()
+}
+
+pub fn default_ghl_api_version() -> String {
+    "2021-07-28".to_string()
 }
 
 impl Default for FormSettings {
@@ -261,6 +491,23 @@ impl Default for FormSettings {
             captcha_provider: default_captcha_provider(),
             captcha_site_key: String::new(),
             captcha_secret_key: String::new(),
+            redirect_mode: default_redirect_mode(),
+            thankyou_guard_enabled: false,
+            lead_scoring_enabled: false,
+            lead_score_formula: default_lead_score_formula(),
+            conversion_event_name: String::new(),
+            gtag_send_to: String::new(),
+            fbq_event_name: String::new(),
+            adflow_lead_label: String::new(),
+            ghl_enabled: false,
+            ghl_dry_run: false,
+            ghl_api_version: default_ghl_api_version(),
+            ghl_static_tags: Vec::new(),
+            ghl_tag_rules: Vec::new(),
+            ghl_standard_field_map: HashMap::new(),
+            ghl_attribution_field_map: HashMap::new(),
+            ghl_note_template: String::new(),
+            ghl_base_url_override: None,
         }
     }
 }
@@ -990,4 +1237,44 @@ pub struct InstallWasmExtensionRequest {
 
 pub fn default_wasm_version() -> String {
     "1.0.0".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_legacy_form_and_redirect_json_deserialize_with_v12_defaults() {
+        let field: FormFieldSchema = serde_json::from_str(
+            r#"{"name":"plan","label":"Plan","field_type":"select","options":["Basic","Pro"]}"#,
+        )
+        .expect("deserialize legacy FormFieldSchema");
+        assert_eq!(field.options, vec!["Basic", "Pro"]);
+        assert!(!field.auto_advance);
+        assert!(field.option_scores.is_empty());
+
+        let settings: FormSettings =
+            serde_json::from_str("{}").expect("deserialize empty FormSettings");
+        assert_eq!(settings.redirect_mode, "ajax");
+        assert_eq!(settings.lead_score_formula, "sum_clamped_1_10");
+        assert_eq!(settings.ghl_api_version, "2021-07-28");
+        assert!(!settings.ghl_enabled);
+        assert!(!settings.thankyou_guard_enabled);
+
+        let redirect: RedirectRule = serde_json::from_str(
+            r#"{"id":1,"source_path":"/old","target_url":"/new","status_code":301,"hits":0,"active":true,"created_at":"2026-01-01"}"#,
+        )
+        .expect("deserialize legacy RedirectRule");
+        assert_eq!(redirect.match_type, "exact");
+        assert!(redirect.preserve_query);
+        assert_eq!(redirect.action_type, "redirect");
+
+        let create_req: CreateRedirectRequest =
+            serde_json::from_str(r#"{"source_path":"/a","target_url":"/b"}"#)
+                .expect("deserialize CreateRedirectRequest");
+        assert_eq!(create_req.status_code, 301);
+        assert_eq!(create_req.match_type, "exact");
+        assert!(create_req.preserve_query);
+        assert_eq!(create_req.action_type, "redirect");
+    }
 }

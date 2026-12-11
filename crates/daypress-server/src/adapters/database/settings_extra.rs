@@ -259,6 +259,22 @@ impl Database {
         let cookie_banner_enabled = banner_opt
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
+        let bool_opt = |key: &str, default_val: bool| -> Result<bool> {
+            Ok(self
+                .get_option(key)?
+                .map(|v| {
+                    let t = v.trim();
+                    t == "1" || t.eq_ignore_ascii_case("true")
+                })
+                .unwrap_or(default_val))
+        };
+        let payment_origins =
+            match self.get_option("daypress_permissions_policy_payment_origins")? {
+                Some(raw) if !raw.trim().is_empty() => serde_json::from_str::<Vec<String>>(&raw)
+                    .unwrap_or(defaults.permissions_policy_payment_origins),
+                _ => defaults.permissions_policy_payment_origins,
+            };
+
         Ok(PrivacySettings {
             wp_page_for_privacy_policy: self
                 .get_option("wp_page_for_privacy_policy")?
@@ -299,17 +315,87 @@ impl Database {
             marketing_scripts_html: self
                 .get_option("daypress_cookie_marketing_scripts")?
                 .unwrap_or_default(),
+            gtm_id: self
+                .get_option("daypress_privacy_gtm_id")?
+                .unwrap_or_default(),
+            ga4_id: self
+                .get_option("daypress_privacy_ga4_id")?
+                .unwrap_or_default(),
+            google_ads_id: self
+                .get_option("daypress_privacy_google_ads_id")?
+                .unwrap_or_default(),
+            google_ads_enhanced_conversions: bool_opt(
+                "daypress_privacy_google_ads_enhanced_conversions",
+                false,
+            )?,
+            meta_pixel_id: self
+                .get_option("daypress_privacy_meta_pixel_id")?
+                .unwrap_or_default(),
+            hotjar_id: self
+                .get_option("daypress_privacy_hotjar_id")?
+                .unwrap_or_default(),
+            adflow_tracker_enabled: bool_opt("daypress_privacy_adflow_tracker_enabled", false)?,
+            adflow_tracker_url: self
+                .get_option("daypress_privacy_adflow_tracker_url")?
+                .unwrap_or(defaults.adflow_tracker_url),
+            consent_mode: self
+                .get_option("daypress_consent_mode")?
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(defaults.consent_mode),
+            consent_url_passthrough: bool_opt(
+                "daypress_consent_url_passthrough",
+                defaults.consent_url_passthrough,
+            )?,
+            consent_ads_data_redaction: bool_opt(
+                "daypress_consent_ads_data_redaction",
+                defaults.consent_ads_data_redaction,
+            )?,
+            consent_wait_for_update_ms: self
+                .get_option("daypress_consent_wait_for_update_ms")?
+                .and_then(|v| v.trim().parse::<u32>().ok())
+                .unwrap_or(defaults.consent_wait_for_update_ms),
+            attribution_capture_enabled: bool_opt(
+                "daypress_attribution_capture_enabled",
+                defaults.attribution_capture_enabled,
+            )?,
+            track_tel_clicks: bool_opt("daypress_privacy_track_tel_clicks", false)?,
+            tel_conversion_label: self
+                .get_option("daypress_privacy_tel_conversion_label")?
+                .unwrap_or_default(),
+            track_mailto_clicks: bool_opt("daypress_privacy_track_mailto_clicks", false)?,
+            mailto_conversion_label: self
+                .get_option("daypress_privacy_mailto_conversion_label")?
+                .unwrap_or_default(),
+            track_whatsapp_clicks: bool_opt("daypress_privacy_track_whatsapp_clicks", false)?,
+            whatsapp_conversion_label: self
+                .get_option("daypress_privacy_whatsapp_conversion_label")?
+                .unwrap_or_default(),
+            global_floating_widget_html: self
+                .get_option("daypress_global_floating_widget_html")?
+                .unwrap_or_default(),
+            global_floating_widget_consent: self
+                .get_option("daypress_global_floating_widget_consent")?
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(defaults.global_floating_widget_consent),
+            permissions_policy_payment_origins: payment_origins,
+            extra_csp_directives: self
+                .get_option("daypress_extra_csp_directives")?
+                .unwrap_or_default(),
+            hash_query_route_rules: self
+                .get_option("daypress_hash_query_route_rules")?
+                .unwrap_or_default(),
         })
     }
 
     pub fn update_privacy_settings(&self, s: &PrivacySettings) -> Result<()> {
+        let bool_str = |b: bool| if b { "1" } else { "0" };
         self.set_option(
             "wp_page_for_privacy_policy",
             &s.wp_page_for_privacy_policy.to_string(),
         )?;
         self.set_option(
             "daypress_cookie_banner_enabled",
-            if s.cookie_banner_enabled { "1" } else { "0" },
+            bool_str(s.cookie_banner_enabled),
         )?;
         self.set_option(
             "daypress_cookie_banner_position",
@@ -328,7 +414,7 @@ impl Database {
         self.set_option("daypress_cookie_manage_label", s.cookie_manage_label.trim())?;
         self.set_option(
             "daypress_cookie_gate_builtin_analytics",
-            if s.gate_builtin_analytics { "1" } else { "0" },
+            bool_str(s.gate_builtin_analytics),
         )?;
         self.set_option(
             "daypress_cookie_analytics_scripts",
@@ -338,7 +424,143 @@ impl Database {
             "daypress_cookie_marketing_scripts",
             &s.marketing_scripts_html,
         )?;
+        self.set_option("daypress_privacy_gtm_id", s.gtm_id.trim())?;
+        self.set_option("daypress_privacy_ga4_id", s.ga4_id.trim())?;
+        self.set_option("daypress_privacy_google_ads_id", s.google_ads_id.trim())?;
+        self.set_option(
+            "daypress_privacy_google_ads_enhanced_conversions",
+            bool_str(s.google_ads_enhanced_conversions),
+        )?;
+        self.set_option("daypress_privacy_meta_pixel_id", s.meta_pixel_id.trim())?;
+        self.set_option("daypress_privacy_hotjar_id", s.hotjar_id.trim())?;
+        self.set_option(
+            "daypress_privacy_adflow_tracker_enabled",
+            bool_str(s.adflow_tracker_enabled),
+        )?;
+        self.set_option(
+            "daypress_privacy_adflow_tracker_url",
+            s.adflow_tracker_url.trim(),
+        )?;
+        self.set_option("daypress_consent_mode", s.consent_mode.trim())?;
+        self.set_option(
+            "daypress_consent_url_passthrough",
+            bool_str(s.consent_url_passthrough),
+        )?;
+        self.set_option(
+            "daypress_consent_ads_data_redaction",
+            bool_str(s.consent_ads_data_redaction),
+        )?;
+        self.set_option(
+            "daypress_consent_wait_for_update_ms",
+            &s.consent_wait_for_update_ms.to_string(),
+        )?;
+        self.set_option(
+            "daypress_attribution_capture_enabled",
+            bool_str(s.attribution_capture_enabled),
+        )?;
+        self.set_option(
+            "daypress_privacy_track_tel_clicks",
+            bool_str(s.track_tel_clicks),
+        )?;
+        self.set_option(
+            "daypress_privacy_tel_conversion_label",
+            s.tel_conversion_label.trim(),
+        )?;
+        self.set_option(
+            "daypress_privacy_track_mailto_clicks",
+            bool_str(s.track_mailto_clicks),
+        )?;
+        self.set_option(
+            "daypress_privacy_mailto_conversion_label",
+            s.mailto_conversion_label.trim(),
+        )?;
+        self.set_option(
+            "daypress_privacy_track_whatsapp_clicks",
+            bool_str(s.track_whatsapp_clicks),
+        )?;
+        self.set_option(
+            "daypress_privacy_whatsapp_conversion_label",
+            s.whatsapp_conversion_label.trim(),
+        )?;
+        self.set_option(
+            "daypress_global_floating_widget_html",
+            &s.global_floating_widget_html,
+        )?;
+        self.set_option(
+            "daypress_global_floating_widget_consent",
+            s.global_floating_widget_consent.trim(),
+        )?;
+        let origins_json = serde_json::to_string(&s.permissions_policy_payment_origins)
+            .unwrap_or_else(|_| r#"["self"]"#.to_string());
+        self.set_option("daypress_permissions_policy_payment_origins", &origins_json)?;
+        self.set_option(
+            "daypress_extra_csp_directives",
+            s.extra_csp_directives.trim(),
+        )?;
+        self.set_option(
+            "daypress_hash_query_route_rules",
+            s.hash_query_route_rules.trim(),
+        )?;
         self.invalidate_hot_cache("privacy_settings_updated");
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_privacy_settings_sqlite_roundtrip_and_defaults() {
+        let db = Database::new_in_memory().expect("in-memory db");
+        let initial = db.get_privacy_settings().expect("initial defaults");
+        assert_eq!(initial.consent_mode, "strict_opt_in");
+        assert!(initial.consent_url_passthrough);
+        assert!(initial.consent_ads_data_redaction);
+        assert_eq!(initial.consent_wait_for_update_ms, 500);
+        assert!(initial.attribution_capture_enabled);
+        assert_eq!(
+            initial.adflow_tracker_url,
+            "https://go.adpagina.nl/tracker.js"
+        );
+        assert_eq!(
+            initial.permissions_policy_payment_origins,
+            vec!["self".to_string()]
+        );
+
+        let updated = PrivacySettings {
+            gtm_id: "GTM-MQ3P922".to_string(),
+            ga4_id: "G-MDF2E0K401".to_string(),
+            google_ads_id: "AW-11124120638".to_string(),
+            google_ads_enhanced_conversions: true,
+            meta_pixel_id: "1417953532975544".to_string(),
+            adflow_tracker_enabled: true,
+            consent_mode: "consent_mode_default_denied".to_string(),
+            consent_wait_for_update_ms: 800,
+            track_tel_clicks: true,
+            tel_conversion_label: "AW-11124120638/tel123".to_string(),
+            permissions_policy_payment_origins: vec![
+                "self".to_string(),
+                "https://buswhisky.com".to_string(),
+            ],
+            ..Default::default()
+        };
+        db.update_privacy_settings(&updated)
+            .expect("update privacy");
+        let fetched = db.get_privacy_settings().expect("fetch privacy");
+        assert_eq!(fetched.gtm_id, "GTM-MQ3P922");
+        assert_eq!(fetched.ga4_id, "G-MDF2E0K401");
+        assert_eq!(fetched.google_ads_id, "AW-11124120638");
+        assert!(fetched.google_ads_enhanced_conversions);
+        assert_eq!(fetched.meta_pixel_id, "1417953532975544");
+        assert!(fetched.adflow_tracker_enabled);
+        assert_eq!(fetched.consent_mode, "consent_mode_default_denied");
+        assert_eq!(fetched.consent_wait_for_update_ms, 800);
+        assert!(fetched.track_tel_clicks);
+        assert_eq!(fetched.tel_conversion_label, "AW-11124120638/tel123");
+        assert_eq!(
+            fetched.permissions_policy_payment_origins,
+            vec!["self".to_string(), "https://buswhisky.com".to_string()]
+        );
     }
 }

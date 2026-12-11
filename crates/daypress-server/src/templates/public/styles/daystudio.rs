@@ -8,7 +8,7 @@ pub const CSS_DAYSTUDIO: &str = r#"
 		/* ==========================================================================
 		   Daystudio Theme Builder, Flexbox Container, Menu, Form & Modal System
 		   ========================================================================== */
-		html.daystudio-theme-active body {
+		html.daystudio-theme-active:not(:has(.dp-design)) body {
 			background-color: #ffffff;
 			color: var(--e-global-color-text, #1F1C17);
 		}

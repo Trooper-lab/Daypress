@@ -398,6 +398,7 @@ fn sanitize_layout_value_for_non_editors(val: &mut serde_json::Value) {
                         kl.as_str(),
                         "raw"
                             | "content_html"
+                            | "fallback_html"
                             | "text"
                             | "description"
                             | "title"

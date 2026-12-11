@@ -495,6 +495,30 @@ pub(crate) enum NodeKindRepr {
         #[serde(default)]
         links: Vec<LanguageSwitchLink>,
     },
+    ExternalEmbed {
+        #[serde(default = "default_embed_type")]
+        embed_type: String,
+        #[serde(default)]
+        src: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger_hash: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trigger_query: Option<String>,
+        #[serde(default = "default_consent_category")]
+        consent_category: String,
+        #[serde(default = "default_true")]
+        lazy_load: bool,
+        #[serde(default = "default_true")]
+        decorate_attribution: bool,
+        #[serde(default)]
+        event_bridge_json: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        aspect_ratio: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        height_px: Option<u32>,
+        #[serde(default)]
+        fallback_html: String,
+    },
     SymbolInstance {
         #[serde(default)]
         symbol_id: i64,

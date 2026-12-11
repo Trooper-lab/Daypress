@@ -200,7 +200,7 @@ pub fn render_single_post(
 
     let ast_rendered = parsed_layout
         .as_ref()
-        .map(daypress_ast::render_layout_to_html)
+        .map(|l| daypress_ast::render::render_layout_fragment_to_html(l, false, false))
         .filter(|h| !h.trim().is_empty());
 
     let gb_fallback_layout =
@@ -212,6 +212,7 @@ pub fn render_single_post(
 
     let layout_scoped_css = parsed_layout
         .as_ref()
+        .or(gb_fallback_layout.as_ref())
         .map(daypress_ast::compile_layout_css)
         .unwrap_or_default();
 
@@ -241,7 +242,7 @@ pub fn render_single_post(
     };
     let raw_clean_content = ast_rendered.unwrap_or_else(|| {
         if let Some(ref gb) = gb_fallback_layout {
-            let rendered = daypress_ast::render_layout_to_html(gb);
+            let rendered = daypress_ast::render::render_layout_fragment_to_html(gb, false, false);
             if !rendered.trim().is_empty() {
                 return rendered;
             }
@@ -267,7 +268,11 @@ pub fn render_single_post(
         settings.title.trim()
     };
 
-    let global_css = super::site_chrome::page_kit_css(settings, parsed_layout.as_ref());
+    let global_css = if !settings.daystudio_kit_css.trim().is_empty() {
+        String::new()
+    } else {
+        super::site_chrome::page_kit_css(settings, parsed_layout.as_ref())
+    };
 
     let mut page_custom_css = if layout_scoped_css.is_empty() {
         global_css
@@ -679,5 +684,47 @@ pub fn render_single_post(
         doc.replace("</head>", &page_style_tag)
     } else {
         doc
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{DaypressPostResponse, DaypressSettingsResponse};
+
+    #[test]
+    fn test_gap4_dp_design_css_isolation_and_gap8_no_duplicate_kit_css() {
+        // Gap 4: base.css and daystudio.css must guard body/root overrides with :not(:has(.dp-design))
+        assert!(super::super::styles::daystudio::CSS_DAYSTUDIO
+            .contains("html.daystudio-theme-active:not(:has(.dp-design)) body"));
+        let base_css = super::super::styles::base::render_base_css("#a8401b");
+        assert!(
+            base_css.contains("html:not(:has(.dp-design)),\n\t\thtml:not(:has(.dp-design)) body")
+        );
+
+        // Gap 8: when daystudio_kit_css is non-empty, render_single_post skips duplicate page_kit_css
+        let settings = DaypressSettingsResponse {
+            daystudio_kit_css: ":root { --dp-kit-sentinel: 42; }".to_string(),
+            brand_color: "#123456".to_string(),
+            ..Default::default()
+        };
+
+        let mut post = DaypressPostResponse {
+            id: 7,
+            post_type: "page".to_string(),
+            slug: "design-landing".to_string(),
+            ..Default::default()
+        };
+        post.title.rendered = "Design Landing".to_string();
+        post.content.rendered =
+            r#"<div class="dp-design"><p>Full custom design</p></div>"#.to_string();
+
+        let html = render_single_post(&post, &settings, None, None, None);
+        assert!(html.contains(r#"<style id="daystudio-kit-css">"#));
+        assert!(html.contains("--dp-kit-sentinel: 42"));
+        assert!(
+            !html.contains(r#"<style id="dp-page-styles">"#),
+            "page_kit_css must be skipped when daystudio_kit_css is already set"
+        );
     }
 }

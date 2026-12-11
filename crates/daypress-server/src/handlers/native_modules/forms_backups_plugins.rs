@@ -32,13 +32,26 @@ pub async fn handle_admin_forms(
             300,
         )
         .unwrap_or_default();
-    Html(templates::render_forms_view_with_filters(
+    let crm_summary = db.get_crm_sync_queue_summary().unwrap_or_default();
+    let crm_jobs = db.list_crm_sync_jobs(None, None, 200).unwrap_or_default();
+    let mut entry_crm_map = std::collections::HashMap::new();
+    for e in &entries {
+        if let Ok(Some(info)) = db.get_form_entry_crm_info(e.id) {
+            entry_crm_map.insert(e.id, info);
+        }
+    }
+    let secret_meta = db.list_secret_metadata().unwrap_or_default();
+    Html(templates::render_forms_view_with_crm(
         &settings,
         &forms,
         &entries,
         params.form_id,
         params.status.as_deref().unwrap_or("all"),
         params.s.as_deref().unwrap_or(""),
+        &entry_crm_map,
+        &crm_jobs,
+        &crm_summary,
+        &secret_meta,
     ))
 }
 
@@ -52,6 +65,7 @@ pub struct FormsActionPayload {
     pub title: Option<String>,
     pub fields: Option<Vec<models::FormFieldSchema>>,
     pub settings: Option<models::FormSettings>,
+    pub clear_captcha_secret: Option<bool>,
 }
 
 pub async fn handle_api_forms(
@@ -186,18 +200,49 @@ pub async fn handle_api_forms(
                 .into_response()
         }
         _ => {
+            let mut form_settings = payload.settings.unwrap_or_default();
+            let submitted_cap_secret = form_settings.captcha_secret_key.trim().to_string();
+            form_settings.captcha_secret_key.clear();
+
+            // Migrate any legacy plaintext captcha_secret_key on existing form if left blank
+            let mut legacy_cap_secret: Option<String> = None;
+            if submitted_cap_secret.is_empty() && payload.clear_captcha_secret != Some(true) {
+                if let Some(existing_id) = payload.id.filter(|&fid| fid > 0) {
+                    if let Ok(Some(existing_form)) = db.get_form(existing_id) {
+                        if let Ok(prev_settings) = serde_json::from_str::<models::FormSettings>(
+                            &existing_form.settings_json,
+                        ) {
+                            let prev = prev_settings.captcha_secret_key.trim().to_string();
+                            if !prev.is_empty() {
+                                legacy_cap_secret = Some(prev);
+                            }
+                        }
+                    }
+                }
+            }
+
             let req = models::CreateFormRequest {
                 id: payload.id,
                 title: payload.title.unwrap_or_else(|| "Contact Form".to_string()),
                 fields: payload.fields.unwrap_or_default(),
-                settings: payload.settings.unwrap_or_default(),
+                settings: form_settings,
             };
             match db.save_form_record(&req) {
-                Ok(form) => (
-                    StatusCode::OK,
-                    axum::Json(serde_json::json!({ "success": true, "form": form })),
-                )
-                    .into_response(),
+                Ok(saved_id) => {
+                    let scoped_key = format!("captcha_secret_key:form:{saved_id}");
+                    if payload.clear_captcha_secret == Some(true) {
+                        let _ = db.delete_secret(&scoped_key);
+                    } else if !submitted_cap_secret.is_empty() {
+                        let _ = db.set_secret(&scoped_key, &submitted_cap_secret);
+                    } else if let Some(prev) = legacy_cap_secret {
+                        let _ = db.set_secret(&scoped_key, &prev);
+                    }
+                    (
+                        StatusCode::OK,
+                        axum::Json(serde_json::json!({ "success": true, "form": saved_id })),
+                    )
+                        .into_response()
+                }
                 Err(e) => crate::adapters::web::internal_json_error("Save form failed", e),
             }
         }

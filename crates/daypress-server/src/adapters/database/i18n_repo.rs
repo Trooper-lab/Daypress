@@ -223,16 +223,38 @@ impl Database {
         conn: &Connection,
         raw_code: &str,
     ) -> String {
-        let code: String = raw_code
+        let normalized: String = raw_code
             .trim()
             .to_ascii_lowercase()
-            .split(['_', '-'])
-            .next()
-            .unwrap_or("en")
+            .replace('_', "-")
             .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
             .take(8)
             .collect();
+        let is_known_regional = crate::i18n::PRESET_LANGUAGES
+            .iter()
+            .any(|(c, ..)| *c == normalized)
+            || conn
+                .query_row(
+                    "SELECT 1 FROM daypress_languages WHERE LOWER(code) = ?1 LIMIT 1",
+                    params![normalized],
+                    |_| Ok(true),
+                )
+                .unwrap_or(false);
+        let code: String = if is_known_regional && !normalized.is_empty() {
+            normalized
+        } else {
+            raw_code
+                .trim()
+                .to_ascii_lowercase()
+                .split(['_', '-'])
+                .next()
+                .unwrap_or("en")
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .take(8)
+                .collect()
+        };
         let code = if code.is_empty() {
             "en".to_string()
         } else {
@@ -546,7 +568,7 @@ impl Database {
                 default_href = Some(href.clone());
             }
             links.push(HreflangLink {
-                hreflang: lang.code.clone(),
+                hreflang: crate::i18n::canonical_bcp47_lang(&lang.code),
                 href,
                 lang_name: lang.name.clone(),
                 flag_emoji: lang.flag_emoji.clone(),

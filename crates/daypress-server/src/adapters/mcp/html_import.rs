@@ -90,31 +90,61 @@ pub(super) fn import_html_design(service: &CmsService, args: &Value) -> Result<V
         daypress_ast::replace_form_placeholders(&mut chrome.root, &ids);
     }
 
-    // 2. Site header and footer as active, site-wide theme templates.
-    let header_template = match imported.header_layout.as_ref() {
-        Some(layout) => Some(save_chrome_template(
-            service,
-            &format!("{site_name} header"),
-            "header",
-            layout,
-        )?),
+    // 2. Persist the kit CSS first so active templates and live site share the updated kit CSS.
+    if let Some(ref kit) = imported.kit {
+        let kit_css = kit.compile_to_css();
+        service.update_site_option("daypress_elementor_kit_css", &kit_css)?;
+        service.update_site_option("elementor_kit_css", &kit_css)?;
+        if let Ok(kit_json) = serde_json::to_string(kit) {
+            service.update_site_option("daypress_elementor_kit_json", &kit_json)?;
+        }
+        if let Some(primary) = kit
+            .system_colors
+            .iter()
+            .find(|c| {
+                c.id.eq_ignore_ascii_case("primary") || c.title.eq_ignore_ascii_case("primary")
+            })
+            .or_else(|| kit.system_colors.first())
+        {
+            let color_trim = primary.color.trim();
+            if !color_trim.is_empty() {
+                service.update_site_option("daypress_brand_color", color_trim)?;
+            }
+        }
+    }
+
+    // 3. Site header and footer as active, site-wide theme templates.
+    // Avoid copying stale `global_styles` snapshots onto header/footer templates when no kit was imported.
+    let header_template = match imported.header_layout.as_mut() {
+        Some(layout) => {
+            if imported.kit.is_none() {
+                layout.global_styles = None;
+            }
+            Some(save_chrome_template(
+                service,
+                &format!("{site_name} header"),
+                "header",
+                layout,
+            )?)
+        }
         None => None,
     };
-    let footer_template = match imported.footer_layout.as_ref() {
-        Some(layout) => Some(save_chrome_template(
-            service,
-            &format!("{site_name} footer"),
-            "footer",
-            layout,
-        )?),
+    let footer_template = match imported.footer_layout.as_mut() {
+        Some(layout) => {
+            if imported.kit.is_none() {
+                layout.global_styles = None;
+            }
+            Some(save_chrome_template(
+                service,
+                &format!("{site_name} footer"),
+                "footer",
+                layout,
+            )?)
+        }
         None => None,
     };
 
-    // 3. The page.
-    if let Some(ref kit) = imported.kit {
-        let kit_css = kit.compile_to_css();
-        service.update_site_option("elementor_kit_css", &kit_css)?;
-    }
+    // 4. The page.
     let layout_json = serde_json::to_string(&imported.layout)
         .map_err(|e| DomainError::Internal(format!("Failed to serialize transpiled AST: {e}")))?;
     service.update_layout_ast(target_post_id, &layout_json)?;
@@ -286,5 +316,35 @@ mod tests {
         );
         assert_eq!(brand_from_title("Contact – Acme"), "Acme");
         assert_eq!(brand_from_title("Studio Noord"), "Studio Noord");
+    }
+
+    #[test]
+    fn imported_range_inputs_preserve_min_max_step_into_form_field_schema() {
+        use crate::domain::models::FormFieldSchema;
+        use serde_json::json;
+
+        let db = crate::db::Database::new_in_memory().expect("in-memory db");
+        let service = crate::application::CmsService::from_adapter(db);
+        let html = r#"<!doctype html><html><head><title>Solar | Acme</title></head><body>
+            <main><form>
+                <label for="bill">Monthly Bill</label>
+                <input type="range" id="bill" name="monthly_bill" min="50" max="1500" step="25" value="250" />
+                <button type="submit">Quote</button>
+            </form></main>
+        </body></html>"#;
+        let res = super::import_html_design(&service, &json!({ "html": html })).expect("import");
+        let form_id = res["forms"][0]["id"].as_i64().expect("form id");
+        let form = service
+            .options_repo()
+            .get_form_by_id(form_id)
+            .expect("get form")
+            .expect("form exists");
+        let fields: Vec<FormFieldSchema> =
+            serde_json::from_str(&form.schema_json).expect("schema_json");
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].field_type, "range");
+        assert_eq!(fields[0].min, Some(50.0));
+        assert_eq!(fields[0].max, Some(1500.0));
+        assert_eq!(fields[0].step_increment, Some(25.0));
     }
 }

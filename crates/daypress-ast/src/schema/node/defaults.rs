@@ -122,6 +122,12 @@ pub(crate) fn default_lang_switcher_style() -> String {
 pub(crate) fn default_lang_code() -> String {
     "en".to_string()
 }
+pub(crate) fn default_embed_type() -> String {
+    "iframe".to_string()
+}
+pub(crate) fn default_consent_category() -> String {
+    "necessary".to_string()
+}
 
 pub(crate) fn deserialize_counter_number<'de, D>(deserializer: D) -> Result<i64, D::Error>
 where

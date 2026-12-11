@@ -494,6 +494,7 @@ impl Database {
         let _ = conn.execute_batch(super::ddl::FTS5_SEARCH_SCHEMA_SQL);
         crate::theme_builder::schema::init_theme_builder_schema(&conn)?;
         conn.execute_batch(super::ddl::V10_SCHEMA_MIGRATIONS_SQL)?;
+        conn.execute_batch(super::ddl::V110_PRO_AGENCY_UPGRADES_SQL)?;
         let _ = Self::ensure_builtin_plugins_seeded_with_conn(&conn);
 
         // Ensure layout_json and is_sticky columns exist on existing posts tables
@@ -556,6 +557,66 @@ impl Database {
         ] {
             let _ = conn.execute(alter_sql, []);
         }
+
+        // Idempotent v1.2 (V110) column additions using PRAGMA table_info
+        ensure_column(
+            &conn,
+            "daypress_form_entries",
+            "lead_score",
+            "INTEGER DEFAULT NULL",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_form_entries",
+            "attribution_json",
+            "TEXT NOT NULL DEFAULT '{}'",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_form_entries",
+            "crm_status",
+            "TEXT NOT NULL DEFAULT 'none'",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_form_entries",
+            "crm_contact_id",
+            "TEXT DEFAULT NULL",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_form_entries",
+            "crm_error",
+            "TEXT DEFAULT NULL",
+        )?;
+
+        ensure_column(
+            &conn,
+            "daypress_redirects",
+            "match_type",
+            "TEXT NOT NULL DEFAULT 'exact'",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_redirects",
+            "query_match",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_redirects",
+            "preserve_query",
+            "INTEGER NOT NULL DEFAULT 1",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_redirects",
+            "action_type",
+            "TEXT NOT NULL DEFAULT 'redirect'",
+        )?;
+
+        migrate_daypress_redirects_unique(&conn)?;
+
         let _ = Self::ensure_fts_backfilled_with_conn(&conn);
         let _ = conn.execute_batch("PRAGMA optimize;");
         Ok(())
@@ -666,6 +727,111 @@ impl Database {
     }
 }
 
+fn is_safe_sql_ident(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Idempotently adds column `col` with definition `ddl_def` to `table` using `PRAGMA table_info`.
+pub(crate) fn ensure_column(
+    conn: &Connection,
+    table: &str,
+    col: &str,
+    ddl_def: &str,
+) -> Result<()> {
+    if !is_safe_sql_ident(table) || !is_safe_sql_ident(col) {
+        return Err(rusqlite::Error::InvalidParameterName(format!(
+            "Invalid SQL identifier: {table}.{col}"
+        )));
+    }
+
+    let mut has_col = false;
+    let pragma_sql = format!("PRAGMA table_info(\"{table}\");");
+    let mut stmt = conn.prepare(&pragma_sql)?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        if let Ok(existing) = row.get::<_, String>(1) {
+            if existing.eq_ignore_ascii_case(col) {
+                has_col = true;
+                break;
+            }
+        }
+    }
+    drop(rows);
+    drop(stmt);
+
+    if !has_col {
+        let alter_sql = format!("ALTER TABLE \"{table}\" ADD COLUMN \"{col}\" {ddl_def};");
+        conn.execute(&alter_sql, [])?;
+    }
+    Ok(())
+}
+
+/// Rebuilds `daypress_redirects` inside an atomic transaction if `sqlite_master` still has
+/// legacy `UNIQUE(source_path)` instead of `UNIQUE(source_path, match_type, query_match)`,
+/// preserving all existing rows.
+pub(crate) fn migrate_daypress_redirects_unique(conn: &Connection) -> Result<()> {
+    let create_sql: Option<String> = conn
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='daypress_redirects'",
+            [],
+            |r| r.get(0),
+        )
+        .ok();
+
+    let Some(sql) = create_sql else {
+        return Ok(());
+    };
+
+    let normalized: String = sql
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+
+    if normalized.contains("unique(source_path,match_type,query_match)") {
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_redirects_match ON daypress_redirects(is_active, match_type, source_path);",
+            [],
+        )?;
+        return Ok(());
+    }
+
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch(
+        r#"
+        DROP TABLE IF EXISTS daypress_redirects_v110;
+        CREATE TABLE daypress_redirects_v110 (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_path TEXT NOT NULL,
+            target_url TEXT NOT NULL,
+            status_code INTEGER NOT NULL DEFAULT 301,
+            hits INTEGER NOT NULL DEFAULT 0,
+            is_active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL DEFAULT (datetime('now')),
+            match_type TEXT NOT NULL DEFAULT 'exact',
+            query_match TEXT NOT NULL DEFAULT '',
+            preserve_query INTEGER NOT NULL DEFAULT 1,
+            action_type TEXT NOT NULL DEFAULT 'redirect',
+            UNIQUE(source_path, match_type, query_match)
+        );
+        INSERT INTO daypress_redirects_v110
+            (id, source_path, target_url, status_code, hits, is_active, created_at, match_type, query_match, preserve_query, action_type)
+        SELECT id, source_path, target_url, status_code, hits, is_active, created_at,
+               COALESCE(match_type, 'exact'),
+               COALESCE(query_match, ''),
+               COALESCE(preserve_query, 1),
+               COALESCE(action_type, 'redirect')
+        FROM daypress_redirects;
+        DROP TABLE daypress_redirects;
+        ALTER TABLE daypress_redirects_v110 RENAME TO daypress_redirects;
+        CREATE INDEX IF NOT EXISTS idx_redirects_source ON daypress_redirects(source_path);
+        CREATE INDEX IF NOT EXISTS idx_redirects_match ON daypress_redirects(is_active, match_type, source_path);
+        "#,
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -712,5 +878,139 @@ mod tests {
 
         db.init_schema()
             .expect("init_schema must upgrade v0.3 tables to v0.4 without failing on new indexes");
+    }
+
+    #[test]
+    fn test_v100_to_v110_migration_preserves_rows_and_rebuilds_redirects_unique() {
+        let conn = Connection::open_in_memory().unwrap();
+        // Build a legacy v1.0 fixture with legacy `UNIQUE(source_path)` on `daypress_redirects`
+        // and pre-v1.2 `daypress_form_entries`.
+        conn.execute_batch(super::super::ddl::CORE_SCHEMA_V0_SQL)
+            .unwrap();
+        conn.execute_batch(super::super::ddl::SUBSYSTEMS_SCHEMA_SQL)
+            .unwrap();
+        conn.execute_batch(super::super::ddl::V10_SCHEMA_MIGRATIONS_SQL)
+            .unwrap();
+
+        conn.execute(
+            "INSERT INTO daypress_form_entries (id, form_id, data_json, created_at) VALUES (10, 1, '{\"email\":\"a@b.nl\"}', '2026-01-01 00:00:00')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO daypress_redirects (id, source_path, target_url, status_code, hits, is_active) VALUES (7, '/legacy-url', '/new-url', 301, 42, 1)",
+            [],
+        )
+        .unwrap();
+
+        let db = Database {
+            conn: Arc::new(Mutex::new(conn)),
+            db_path: PathBuf::from(":memory:"),
+            login_throttle: Default::default(),
+            password_reset_throttle: Default::default(),
+            hot_cache: Default::default(),
+            form_rate_limiter: Default::default(),
+        };
+
+        // Run init_schema twice to guarantee idempotency
+        db.init_schema().expect("first v110 migration");
+        db.init_schema().expect("second idempotent init_schema");
+
+        let conn = db.conn.lock().unwrap();
+        let user_ver: i32 = conn
+            .query_row("PRAGMA user_version;", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(user_ver, 100, "PRAGMA user_version must stay 100");
+
+        let mig_name: String = conn
+            .query_row(
+                "SELECT name FROM daypress_schema_migrations WHERE version = 110",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(mig_name, "v1.2_ghl_attribution_redirects_embeds");
+
+        // Verify V110 tables exist
+        for tbl in [
+            "daypress_site_secrets",
+            "daypress_crm_sync_queue",
+            "daypress_thankyou_tokens",
+        ] {
+            let exists: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                    params![tbl],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(exists, 1, "Table {tbl} must exist");
+        }
+
+        // Existing form entry row preserved with default V110 columns
+        let (email_json, crm_status, attr_json): (String, String, String) = conn
+            .query_row(
+                "SELECT data_json, crm_status, attribution_json FROM daypress_form_entries WHERE id = 10",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(email_json, "{\"email\":\"a@b.nl\"}");
+        assert_eq!(crm_status, "none");
+        assert_eq!(attr_json, "{}");
+
+        // Existing redirect row preserved with default V110 columns
+        let (src, dst, hits, match_type, query_match, preserve_query, action_type): (
+            String,
+            String,
+            i64,
+            String,
+            String,
+            i64,
+            String,
+        ) = conn
+            .query_row(
+                "SELECT source_path, target_url, hits, match_type, query_match, preserve_query, action_type FROM daypress_redirects WHERE id = 7",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap();
+        assert_eq!(src, "/legacy-url");
+        assert_eq!(dst, "/new-url");
+        assert_eq!(hits, 42);
+        assert_eq!(match_type, "exact");
+        assert_eq!(query_match, "");
+        assert_eq!(preserve_query, 1);
+        assert_eq!(action_type, "redirect");
+
+        // Multi-rule same source_path with distinct (match_type, query_match) now succeeds
+        conn.execute(
+            "INSERT INTO daypress_redirects (source_path, target_url, match_type, query_match, action_type) VALUES ('/', '/onderzoek', 'exact', 'thema=onderzoek', 'rewrite_200')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO daypress_redirects (source_path, target_url, match_type, query_match, action_type) VALUES ('/', '/advies', 'exact', 'thema=advies', 'rewrite_200')",
+            [],
+        )
+        .unwrap();
+        let root_count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM daypress_redirects WHERE source_path = '/'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(root_count, 2);
     }
 }

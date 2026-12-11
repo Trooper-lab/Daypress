@@ -13,6 +13,7 @@ pub mod acme_tls;
 pub mod api;
 pub mod auth;
 pub mod convergence;
+pub mod crypto;
 pub mod db;
 pub mod email;
 pub mod errors;
@@ -20,6 +21,7 @@ pub mod handlers;
 pub mod hot_cache;
 pub mod i18n;
 pub mod importer;
+pub mod integrations;
 pub mod legacy;
 pub mod media;
 pub mod models;
@@ -175,6 +177,10 @@ fn build_cors_layer(database: &Database) -> CorsLayer {
 }
 
 pub fn create_app(database: Database) -> Router {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        crate::adapters::database::crm_sync::spawn_crm_retry_worker(database.clone());
+    }
+
     let cors = build_cors_layer(&database);
 
     let static_dir = if Path::new("crates/daypress-server/static").exists() {
@@ -460,6 +466,16 @@ pub fn create_app(database: Database) -> Router {
         .route(
             "/d-admin/api/options-privacy",
             post(handle_api_options_privacy_save),
+        )
+        .route(
+            "/d-admin/api/secrets",
+            get(api::daypress_v1::get_admin_secrets_handler)
+                .post(api::daypress_v1::save_admin_secrets_handler),
+        )
+        .route(
+            "/d-admin/api/fonts",
+            get(api::daypress_v1::get_admin_fonts_handler)
+                .post(api::daypress_v1::save_admin_fonts_handler),
         )
         // Daypress Extensions & Native Subsystems
         .route("/d-admin/languages", get(handle_admin_languages))

@@ -61,7 +61,9 @@ impl Database {
                 })
                 .unwrap_or_default();
             let options_map = conn
-                .prepare_cached("SELECT option_name, option_value FROM options")
+                .prepare_cached(
+                    "SELECT option_name, option_value FROM options WHERE option_name != 'daypress_instance_secrets_seed'",
+                )
                 .and_then(|mut stmt| {
                     let rows = stmt
                         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;

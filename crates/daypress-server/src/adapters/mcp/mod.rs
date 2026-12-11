@@ -44,7 +44,64 @@ pub struct JsonRpcError {
 }
 
 pub mod schemas;
-pub use schemas::mcp_tools_manifest;
+
+/// Returns the canonical MCP tool manifest, augmented with Daypress v1.2 custom font
+/// registration and ExternalEmbed schema guidance.
+pub fn mcp_tools_manifest() -> Value {
+    let mut manifest = schemas::mcp_tools_manifest();
+    if let Some(tools) = manifest.get_mut("tools").and_then(Value::as_array_mut) {
+        for tool in tools.iter_mut() {
+            let name = tool.get("name").and_then(Value::as_str).unwrap_or("");
+            if matches!(
+                name,
+                "daypress_update_post_layout" | "daypress_save_template"
+            ) {
+                if let Some(desc) = tool.get("description").and_then(Value::as_str) {
+                    if !desc.contains("ExternalEmbed") {
+                        tool["description"] = Value::String(format!(
+                            "{desc} Also supports the ExternalEmbed widget for external iframes, embed scripts, and third-party widgets."
+                        ));
+                    }
+                }
+            }
+        }
+        let has_reg_font = tools
+            .iter()
+            .any(|t| t.get("name").and_then(Value::as_str) == Some("daypress_register_font"));
+        if !has_reg_font {
+            tools.push(json!({
+                "name": "daypress_register_font",
+                "description": "Register or update a custom @font-face font family in daypress_custom_fonts (validating URL via sanitize_media_url).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "family": { "type": "string", "description": "CSS font-family name (e.g. 'Inter', 'Newsreader')." },
+                        "weight": { "type": "string", "description": "CSS font-weight (e.g. '400', '700', '300 700')." },
+                        "style": { "type": "string", "description": "CSS font-style ('normal' or 'italic')." },
+                        "url": { "type": "string", "description": "Safe media URL to .woff2 / .woff / .ttf / .otf font file." },
+                        "format": { "type": "string", "description": "Optional font format hint ('woff2', 'woff', 'truetype', 'opentype')." }
+                    },
+                    "required": ["family", "url"]
+                }
+            }));
+        }
+    }
+    manifest
+}
+
+fn is_protected_secret_option(name: &str) -> bool {
+    let lower_opt = name.trim().to_ascii_lowercase();
+    matches!(
+        lower_opt.as_str(),
+        "auth_secret"
+            | "daypress_auth_secret"
+            | "daypress_session_secret"
+            | "session_secret"
+            | "jwt_secret"
+            | "daypress_instance_secrets_seed"
+            | "daypress_site_secrets"
+    )
+}
 
 /// Executes a single MCP JSON-RPC 2.0 request against the Hexagonal [`CmsService`].
 pub fn handle_mcp_rpc(service: &CmsService, req: JsonRpcRequest) -> JsonRpcResponse {
@@ -193,6 +250,25 @@ fn validate_template_layout_args(args: &Value) -> Result<(), DomainError> {
     Ok(())
 }
 
+fn redact_form_settings_json(raw: &str) -> String {
+    let Ok(mut val) = serde_json::from_str::<Value>(raw) else {
+        return raw.to_string();
+    };
+    if let Some(obj) = val.as_object_mut() {
+        let has_secret = obj
+            .get("captcha_secret_key")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        if has_secret {
+            obj.insert(
+                "captcha_secret_key".to_string(),
+                Value::String("[REDACTED]".to_string()),
+            );
+        }
+    }
+    serde_json::to_string(&val).unwrap_or_else(|_| raw.to_string())
+}
+
 fn dispatch_tool_call(
     service: &CmsService,
     tool_name: &str,
@@ -271,7 +347,71 @@ fn dispatch_tool_call(
                 DomainError::Validation(format!("Invalid DaystudioKit global_styles: {e}"))
             })?;
             let kit_css = kit.compile_to_css();
+            service.update_site_option("daypress_elementor_kit_css", &kit_css)?;
             service.update_site_option("elementor_kit_css", &kit_css)?;
+            if let Ok(kit_json) = serde_json::to_string(&kit) {
+                service.update_site_option("daypress_elementor_kit_json", &kit_json)?;
+            }
+            if let Some(primary) = kit
+                .system_colors
+                .iter()
+                .find(|c| {
+                    c.id.eq_ignore_ascii_case("primary") || c.title.eq_ignore_ascii_case("primary")
+                })
+                .or_else(|| kit.system_colors.first())
+            {
+                let color_trim = primary.color.trim();
+                if !color_trim.is_empty() {
+                    service.update_site_option("daypress_brand_color", color_trim)?;
+                }
+            }
+
+            let mut cleared_templates = 0usize;
+            for tpl_type in ["header", "footer"] {
+                if let Ok(templates) = service.options_repo().list_theme_templates(Some(tpl_type)) {
+                    for tpl in templates {
+                        let is_active = tpl
+                            .get("is_active")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let tpl_id = tpl.get("id").and_then(Value::as_i64).unwrap_or(0);
+                        if !(is_active && tpl_id > 0) {
+                            continue;
+                        }
+                        let parsed_layout = tpl
+                            .get("layout")
+                            .cloned()
+                            .and_then(|v| {
+                                serde_json::from_value::<daypress_ast::DaypressLayout>(v).ok()
+                            })
+                            .or_else(|| {
+                                tpl.get("layout_json")
+                                    .and_then(Value::as_str)
+                                    .filter(|s| !s.trim().is_empty())
+                                    .and_then(|s| {
+                                        serde_json::from_str::<daypress_ast::DaypressLayout>(s).ok()
+                                    })
+                            });
+                        if let Some(mut tpl_layout) = parsed_layout {
+                            if tpl_layout.global_styles.is_some() {
+                                tpl_layout.global_styles = None;
+                                if let Ok(layout_val) = serde_json::to_value(&tpl_layout) {
+                                    if service
+                                        .options_repo()
+                                        .save_theme_template_from_json(&json!({
+                                            "id": tpl_id,
+                                            "layout": layout_val,
+                                        }))
+                                        .is_ok()
+                                    {
+                                        cleared_templates += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             let post_id = args.get("post_id").and_then(Value::as_i64);
             if let Some(pid) = post_id {
@@ -293,6 +433,7 @@ fn dispatch_tool_call(
                 "status": "updated",
                 "post_id": post_id,
                 "compiled_css_bytes": kit_css.len(),
+                "cleared_template_snapshots": cleared_templates,
                 "system_colors": kit.system_colors.len(),
                 "custom_colors": kit.custom_colors.len(),
                 "system_typography": kit.system_typography.len()
@@ -310,20 +451,26 @@ fn dispatch_tool_call(
             let settings = service.get_site_settings()?;
             Ok(serde_json::to_value(settings).unwrap_or(Value::Null))
         }
+        "daypress_get_option" => {
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or_else(|| DomainError::Validation("'name' is required".into()))?;
+            if is_protected_secret_option(name) {
+                return Err(DomainError::Validation(format!(
+                    "Option '{}' is a protected cryptographic secret and cannot be read via MCP.",
+                    name
+                )));
+            }
+            let value = service.options_repo().get_option(name)?;
+            Ok(json!({ "option_name": name, "option_value": value }))
+        }
         "daypress_update_option" => {
             let name = args
                 .get("name")
                 .and_then(Value::as_str)
                 .ok_or_else(|| DomainError::Validation("'name' is required".into()))?;
-            let lower_opt = name.trim().to_ascii_lowercase();
-            if matches!(
-                lower_opt.as_str(),
-                "auth_secret"
-                    | "daypress_auth_secret"
-                    | "daypress_session_secret"
-                    | "session_secret"
-                    | "jwt_secret"
-            ) {
+            if is_protected_secret_option(name) {
                 return Err(DomainError::Validation(format!(
                     "Option '{}' is a protected cryptographic secret and cannot be modified via MCP.",
                     name
@@ -335,6 +482,65 @@ fn dispatch_tool_call(
                 .ok_or_else(|| DomainError::Validation("'value' is required".into()))?;
             service.update_site_option(name, value)?;
             Ok(json!({ "success": true, "option_name": name, "option_value": value }))
+        }
+        "daypress_register_font" => {
+            use crate::api::daypress_v1::integrations_v1::{
+                validate_and_sanitize_custom_font, CUSTOM_FONTS_OPTION_KEY,
+            };
+            use crate::domain::models::CustomFontFace;
+            let raw_font = CustomFontFace {
+                family: args
+                    .get("family")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                weight: args
+                    .get("weight")
+                    .and_then(Value::as_str)
+                    .unwrap_or("400")
+                    .to_string(),
+                style: args
+                    .get("style")
+                    .and_then(Value::as_str)
+                    .unwrap_or("normal")
+                    .to_string(),
+                url: args
+                    .get("url")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                format: args
+                    .get("format")
+                    .and_then(Value::as_str)
+                    .unwrap_or("woff2")
+                    .to_string(),
+            };
+            let clean = validate_and_sanitize_custom_font(&raw_font).map_err(|e| match e {
+                crate::errors::AppError::BadRequest(msg) => DomainError::Validation(msg),
+                other => DomainError::Validation(format!("{other:?}")),
+            })?;
+            let existing_raw = service
+                .options_repo()
+                .get_option(CUSTOM_FONTS_OPTION_KEY)?
+                .unwrap_or_default();
+            let mut list: Vec<CustomFontFace> =
+                serde_json::from_str(&existing_raw).unwrap_or_default();
+            list.retain(|f| {
+                !(f.family.eq_ignore_ascii_case(&clean.family)
+                    && f.weight == clean.weight
+                    && f.style == clean.style
+                    && f.url == clean.url)
+            });
+            list.push(clean.clone());
+            let encoded = serde_json::to_string(&list).map_err(|e| {
+                DomainError::Internal(format!("Failed to serialize custom fonts: {e}"))
+            })?;
+            service.update_site_option(CUSTOM_FONTS_OPTION_KEY, &encoded)?;
+            Ok(json!({
+                "success": true,
+                "font": clean,
+                "fonts": list
+            }))
         }
         "daypress_import_wp_bundle" => {
             let bundle_val = args.get("bundle").cloned().unwrap_or(args);
@@ -404,11 +610,12 @@ fn dispatch_tool_call(
             let items: Vec<Value> = forms
                 .into_iter()
                 .map(|(f, entry_count)| {
+                    let safe_settings = redact_form_settings_json(&f.settings_json);
                     json!({
                         "id": f.id,
                         "title": f.title,
                         "schema_json": f.schema_json,
-                        "settings_json": f.settings_json,
+                        "settings_json": safe_settings,
                         "entry_count": entry_count,
                         "created_at": f.created_at,
                         "updated_at": f.updated_at
@@ -422,17 +629,22 @@ fn dispatch_tool_call(
                 .get("id")
                 .and_then(Value::as_i64)
                 .ok_or_else(|| DomainError::Validation("'id' is required".into()))?;
-            let form = service
+            let mut form = service
                 .options_repo()
                 .get_form_by_id(id)?
                 .ok_or_else(|| DomainError::NotFound(format!("Form #{id} not found")))?;
+            form.settings_json = redact_form_settings_json(&form.settings_json);
             Ok(serde_json::to_value(form).unwrap_or(Value::Null))
         }
         "daypress_create_form" => {
-            let req: crate::domain::models::CreateFormRequest = serde_json::from_value(args)
+            let mut req: crate::domain::models::CreateFormRequest = serde_json::from_value(args)
                 .map_err(|e| DomainError::Validation(format!("Invalid create_form args: {e}")))?;
+            req.settings.captcha_secret_key.clear();
             let id = service.options_repo().save_form_record(&req)?;
-            let created = service.options_repo().get_form_by_id(id)?;
+            let mut created = service.options_repo().get_form_by_id(id)?;
+            if let Some(ref mut form) = created {
+                form.settings_json = redact_form_settings_json(&form.settings_json);
+            }
             Ok(json!({
                 "status": "created",
                 "id": id,
@@ -460,12 +672,13 @@ fn dispatch_tool_call(
                 } else {
                     serde_json::from_str(&existing.schema_json).unwrap_or_default()
                 };
-            let settings: crate::domain::models::FormSettings =
+            let mut settings: crate::domain::models::FormSettings =
                 if let Some(s) = args.get("settings") {
                     serde_json::from_value(s.clone()).unwrap_or_default()
                 } else {
                     serde_json::from_str(&existing.settings_json).unwrap_or_default()
                 };
+            settings.captcha_secret_key.clear();
             let saved_id = service.options_repo().save_form_record(
                 &crate::domain::models::CreateFormRequest {
                     id: Some(id),
@@ -726,8 +939,66 @@ pub async fn handle_http_mcp(
     State(db): State<crate::db::Database>,
     Json(req): Json<JsonRpcRequest>,
 ) -> Json<JsonRpcResponse> {
-    let service = CmsService::from_adapter(db);
-    Json(handle_mcp_rpc(&service, req))
+    let pending_form_secret = if req.method == "tools/call" {
+        let tool_name = req.params.get("name").and_then(Value::as_str).unwrap_or("");
+        if matches!(tool_name, "daypress_create_form" | "daypress_update_form") {
+            let args = req.params.get("arguments");
+            let clear = args
+                .and_then(|a| a.get("clear_captcha_secret"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let cap_secret = args
+                .and_then(|a| a.get("settings"))
+                .and_then(|s| s.get("captcha_secret_key"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && *s != "[REDACTED]")
+                .map(str::to_string);
+            Some((clear, cap_secret))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let service = CmsService::from_adapter(db.clone());
+    let resp = handle_mcp_rpc(&service, req);
+
+    if let Some((clear, cap_secret)) = pending_form_secret {
+        let is_err = resp
+            .result
+            .as_ref()
+            .and_then(|r| r.get("isError"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        if !is_err {
+            if let Some(payload_text) = resp
+                .result
+                .as_ref()
+                .and_then(|r| r.get("content"))
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.first())
+                .and_then(|item| item.get("text"))
+                .and_then(Value::as_str)
+            {
+                if let Ok(parsed) = serde_json::from_str::<Value>(payload_text) {
+                    if let Some(form_id) =
+                        parsed.get("id").and_then(Value::as_i64).filter(|&i| i > 0)
+                    {
+                        let scoped_key = format!("captcha_secret_key:form:{form_id}");
+                        if clear {
+                            let _ = db.delete_secret(&scoped_key);
+                        } else if let Some(secret_val) = cap_secret {
+                            let _ = db.set_secret(&scoped_key, &secret_val);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Json(resp)
 }
 
 /// Runs the MCP server over `stdin`/`stdout` (`daypress --mcp-stdio`) for Claude Desktop & Claude Code.
@@ -1054,10 +1325,10 @@ mod tests {
             assert!(resp.result.unwrap()[key].is_array());
         }
 
-        // 3. Verify all 47 tools in manifest are valid and wired in dispatch_tool_call
+        // 3. Verify all 48 tools in manifest are valid and wired in dispatch_tool_call
         let manifest = mcp_tools_manifest();
         let tools = manifest["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 47, "Expected exactly 47 MCP tools in manifest");
+        assert_eq!(tools.len(), 48, "Expected exactly 48 MCP tools in manifest");
 
         for tool in tools {
             let name = tool["name"].as_str().expect("tool name");
@@ -1332,5 +1603,89 @@ mod tests {
                         { "id": "t", "type": "Text", "data": { "content_html": "Hi" }, "styles": {} } ] } } }),
         );
         assert!(!err, "{text}");
+    }
+
+    #[test]
+    fn mcp_blocks_encrypted_secret_options_registers_font_and_updates_global_styles() {
+        let db = Database::new_in_memory().expect("in-memory db");
+        let service = CmsService::from_adapter(db);
+
+        for secret_key in ["daypress_instance_secrets_seed", "daypress_site_secrets"] {
+            assert!(dispatch_tool_call(
+                &service,
+                "daypress_update_option",
+                json!({ "name": secret_key, "value": "tampered" })
+            )
+            .is_err());
+            assert!(dispatch_tool_call(
+                &service,
+                "daypress_get_option",
+                json!({ "name": secret_key })
+            )
+            .is_err());
+        }
+
+        // Register a valid custom font
+        let (err, font_text) = call_tool(
+            &service,
+            "daypress_register_font",
+            json!({
+                "family": "Newsreader",
+                "weight": "400",
+                "style": "normal",
+                "url": "/uploads/newsreader.woff2",
+                "format": "woff2"
+            }),
+        );
+        assert!(!err, "{font_text}");
+        assert!(font_text.contains("Newsreader"));
+
+        // Reject unsafe font URL
+        let (err_bad, _) = call_tool(
+            &service,
+            "daypress_register_font",
+            json!({
+                "family": "Evil",
+                "url": "javascript:alert(1)"
+            }),
+        );
+        assert!(err_bad);
+
+        // Save an active header template with a stale global_styles snapshot
+        let (err_tpl, _) = call_tool(
+            &service,
+            "daypress_save_template",
+            json!({
+                "title": "Header",
+                "template_type": "header",
+                "is_active": true,
+                "layout": {
+                    "version": 1,
+                    "global_styles": { "system_colors": [] },
+                    "root": { "id": "root", "type": "Root", "children": [] }
+                }
+            }),
+        );
+        assert!(!err_tpl);
+
+        // Updating global styles writes daypress_elementor_kit_css and clears header snapshot
+        let (err_gs, gs_text) = call_tool(
+            &service,
+            "daypress_update_global_styles",
+            json!({
+                "global_styles": {
+                    "system_colors": [{ "id": "primary", "title": "Primary", "color": "#a8401b" }]
+                }
+            }),
+        );
+        assert!(!err_gs, "{gs_text}");
+        let gs_val: Value = serde_json::from_str(&gs_text).unwrap();
+        assert_eq!(gs_val["cleared_template_snapshots"], 1);
+        let kit_css = service
+            .options_repo()
+            .get_option("daypress_elementor_kit_css")
+            .unwrap()
+            .unwrap_or_default();
+        assert!(kit_css.contains("#a8401b"));
     }
 }

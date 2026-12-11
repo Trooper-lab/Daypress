@@ -10,10 +10,14 @@ use crate::templates;
 use crate::theme_builder::models::RequestContext;
 use crate::theme_builder::ssr_injector::SsrInjector;
 use axum::{
-    extract::{Path as AxPath, Query, State},
+    extract::{OriginalUri, Path as AxPath, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Response},
 };
+
+fn make_cpt_redirect_response(target_url: &str, status_code: u16) -> Response {
+    super::public_ssr::make_redirect_response(target_url, status_code)
+}
 
 /// Which term archive a request is for.
 #[derive(Clone, Copy)]
@@ -298,6 +302,8 @@ pub fn try_handle_cpt_archive_with_query(
 pub async fn handle_cpt_single(
     State(db): State<Database>,
     AxPath((post_type, slug)): AxPath<(String, String)>,
+    OriginalUri(orig_uri): OriginalUri,
+    Query(paged): Query<PagedQuery>,
     headers: HeaderMap,
     OptionalAuthUser(user): OptionalAuthUser,
 ) -> impl IntoResponse {
@@ -349,36 +355,66 @@ pub async fn handle_cpt_single(
     }
 
     let req_path = format!("/{}/{}/", pt, clean_slug);
-    if let Some((target_url, status_code)) = db.match_redirect_and_increment(&req_path) {
-        let mut resp_headers = HeaderMap::new();
-        if let Ok(loc) = target_url.parse() {
-            resp_headers.insert(header::LOCATION, loc);
+    let raw_query = orig_uri.query().unwrap_or("");
+    if let Some(matched) = db.match_redirect_and_increment_with_query(&req_path, raw_query) {
+        if matched.action_type == "rewrite_200" {
+            return super::public_ssr::render_rewrite_200_target(
+                &db,
+                &matched.target_url,
+                &headers,
+                user.as_ref(),
+                paged.dp_lead.as_deref(),
+            );
         }
-        let status = StatusCode::from_u16(status_code).unwrap_or(StatusCode::MOVED_PERMANENTLY);
-        return (status, resp_headers, Html(String::new())).into_response();
+        return make_cpt_redirect_response(&matched.target_url, matched.status_code);
     }
 
+    let has_dp_filter = paged.dp_tax.is_some()
+        || paged.dp_term.is_some()
+        || paged.dp_sort.is_some()
+        || paged.dp_q.is_some()
+        || paged.dp_page.is_some()
+        || paged.subscriber_token.is_some()
+        || paged.dp_lead.is_some();
+    let cache_key = super::public_ssr::normalize_worker_cache_key(&req_path, raw_query);
+
     if user.is_none()
-        && crate::handlers::public_ssr::extract_subscriber_token(&headers, None).is_none()
+        && !has_dp_filter
+        && crate::handlers::public_ssr::extract_subscriber_token(
+            &headers,
+            paged.subscriber_token.as_deref(),
+        )
+        .is_none()
     {
-        if let Some(hit) = db.hot_cache.try_serve(&req_path, &headers) {
+        if let Some(hit) = db.hot_cache.try_serve(&cache_key, &headers) {
             return hit;
         }
     }
 
     let settings = db.get_settings().unwrap_or_default();
-    let matched_post = if db.is_registered_language_code(pt) {
+    let is_lang_prefix = db.is_registered_language_code(pt);
+    let matched_post = if is_lang_prefix {
         db.get_post_by_lang_and_slug(pt, clean_slug).ok().flatten()
     } else {
         db.get_post_by_slug(clean_slug).ok().flatten()
     };
     if let Some(mut post) = matched_post.filter(|p| crate::auth::can_view_post(p, user.as_ref())) {
+        let is_guarded = match super::public_ssr::check_thankyou_guard(
+            &db,
+            &post,
+            &req_path,
+            paged.dp_lead.as_deref(),
+        ) {
+            Ok(g) => g,
+            Err(redir_resp) => return *redir_resp,
+        };
         let (is_restricted, is_locked) = crate::handlers::public_ssr::apply_content_access_guards(
             &db,
             &mut post,
             user.as_ref(),
             &headers,
         );
+        let force_bypass = has_dp_filter || is_guarded || user.is_some() || is_restricted;
         if !is_locked
             && (post.template == "page_templates/leeg.php"
                 || post
@@ -387,12 +423,13 @@ pub async fn handle_cpt_single(
                     .trim_start()
                     .starts_with("<!DOCTYPE html"))
         {
-            return db.hot_cache.store_and_serve(
-                &req_path,
+            let resp = db.hot_cache.store_and_serve(
+                &cache_key,
                 &headers,
-                user.is_some() || is_restricted,
+                force_bypass,
                 post.content.rendered,
             );
+            return super::public_ssr::apply_no_store_if_guarded(resp, is_guarded);
         }
         let raw_layout = db.get_post_layout(post.id).unwrap_or(None);
         let hooks = crate::plugins::render_active_plugin_hooks(&db, &settings, Some(&post));
@@ -415,12 +452,17 @@ pub async fn handle_cpt_single(
         let layout_json = if is_locked {
             None
         } else {
-            SsrInjector::hydrate_post_layout_json(
+            SsrInjector::hydrate_post_layout_json_with_query(
                 &db,
                 &req_ctx,
                 &settings,
                 Some(&post),
                 raw_layout.as_deref(),
+                paged.dp_tax.clone(),
+                paged.dp_term.clone(),
+                paged.dp_sort.clone(),
+                paged.dp_q.clone(),
+                paged.dp_page,
             )
             .or(raw_layout)
         };
@@ -437,14 +479,18 @@ pub async fn handle_cpt_single(
             layout_json.as_deref(),
             Some(&partials),
         );
-        let final_html =
-            crate::plugins::inject_plugin_hooks_into_html(&db, &settings, Some(&post), html);
-        return db.hot_cache.store_and_serve(
-            &req_path,
-            &headers,
-            user.is_some() || is_restricted,
-            final_html,
+        let route_lang = if is_lang_prefix { Some(pt) } else { None };
+        let final_html = crate::plugins::inject_plugin_hooks_into_html_with_lang(
+            &db,
+            &settings,
+            Some(&post),
+            route_lang,
+            html,
         );
+        let resp = db
+            .hot_cache
+            .store_and_serve(&cache_key, &headers, force_bypass, final_html);
+        return super::public_ssr::apply_no_store_if_guarded(resp, is_guarded);
     }
 
     if db.is_registered_language_code(pt) {
@@ -493,6 +539,8 @@ pub async fn handle_cpt_single(
 pub async fn handle_localized_cpt_single(
     State(db): State<Database>,
     AxPath((lang, post_type, slug)): AxPath<(String, String, String)>,
+    OriginalUri(orig_uri): OriginalUri,
+    Query(paged): Query<PagedQuery>,
     headers: HeaderMap,
     OptionalAuthUser(user): OptionalAuthUser,
 ) -> Response {
@@ -500,17 +548,45 @@ pub async fn handle_localized_cpt_single(
     let clean_pt = post_type.trim_matches('/');
     let clean_slug = slug.trim_matches('/');
     let req_path = format!("/{}/{}/{}/", clean_lang, clean_pt, clean_slug);
+    let raw_query = orig_uri.query().unwrap_or("");
+    if let Some(matched) = db.match_redirect_and_increment_with_query(&req_path, raw_query) {
+        if matched.action_type == "rewrite_200" {
+            return super::public_ssr::render_rewrite_200_target(
+                &db,
+                &matched.target_url,
+                &headers,
+                user.as_ref(),
+                paged.dp_lead.as_deref(),
+            );
+        }
+        return make_cpt_redirect_response(&matched.target_url, matched.status_code);
+    }
+
+    let has_dp_filter = paged.dp_tax.is_some()
+        || paged.dp_term.is_some()
+        || paged.dp_sort.is_some()
+        || paged.dp_q.is_some()
+        || paged.dp_page.is_some()
+        || paged.subscriber_token.is_some()
+        || paged.dp_lead.is_some();
+    let cache_key = super::public_ssr::normalize_worker_cache_key(&req_path, raw_query);
 
     if user.is_none()
-        && crate::handlers::public_ssr::extract_subscriber_token(&headers, None).is_none()
+        && !has_dp_filter
+        && crate::handlers::public_ssr::extract_subscriber_token(
+            &headers,
+            paged.subscriber_token.as_deref(),
+        )
+        .is_none()
     {
-        if let Some(hit) = db.hot_cache.try_serve(&req_path, &headers) {
+        if let Some(hit) = db.hot_cache.try_serve(&cache_key, &headers) {
             return hit;
         }
     }
 
     let settings = db.get_settings().unwrap_or_default();
-    if db.is_registered_language_code(clean_lang) {
+    let is_lang_prefix = db.is_registered_language_code(clean_lang);
+    if is_lang_prefix {
         match clean_pt {
             "page" => {
                 if let Some(page_num) = super::parse_page_segment(clean_slug) {
@@ -542,13 +618,17 @@ pub async fn handle_localized_cpt_single(
                             Some(&partials),
                             &nav,
                         );
-                        let final_html = crate::plugins::inject_plugin_hooks_into_html(
-                            &db, &settings, None, html,
+                        let final_html = crate::plugins::inject_plugin_hooks_into_html_with_lang(
+                            &db,
+                            &settings,
+                            None,
+                            Some(clean_lang),
+                            html,
                         );
                         return db.hot_cache.store_and_serve(
-                            &req_path,
+                            &cache_key,
                             &headers,
-                            user.is_some(),
+                            has_dp_filter || user.is_some(),
                             final_html,
                         );
                     }
@@ -588,7 +668,7 @@ pub async fn handle_localized_cpt_single(
         }
     }
 
-    let matched_post = if db.is_registered_language_code(clean_lang) {
+    let matched_post = if is_lang_prefix {
         db.get_post_by_lang_and_slug(clean_lang, clean_slug)
             .ok()
             .flatten()
@@ -597,12 +677,22 @@ pub async fn handle_localized_cpt_single(
     };
 
     if let Some(mut post) = matched_post.filter(|p| crate::auth::can_view_post(p, user.as_ref())) {
+        let is_guarded = match super::public_ssr::check_thankyou_guard(
+            &db,
+            &post,
+            &req_path,
+            paged.dp_lead.as_deref(),
+        ) {
+            Ok(g) => g,
+            Err(redir_resp) => return *redir_resp,
+        };
         let (is_restricted, is_locked) = crate::handlers::public_ssr::apply_content_access_guards(
             &db,
             &mut post,
             user.as_ref(),
             &headers,
         );
+        let force_bypass = has_dp_filter || is_guarded || user.is_some() || is_restricted;
         if !is_locked
             && (post.template == "page_templates/leeg.php"
                 || post
@@ -611,12 +701,13 @@ pub async fn handle_localized_cpt_single(
                     .trim_start()
                     .starts_with("<!DOCTYPE html"))
         {
-            return db.hot_cache.store_and_serve(
-                &req_path,
+            let resp = db.hot_cache.store_and_serve(
+                &cache_key,
                 &headers,
-                user.is_some() || is_restricted,
+                force_bypass,
                 post.content.rendered,
             );
+            return super::public_ssr::apply_no_store_if_guarded(resp, is_guarded);
         }
         let raw_layout = db.get_post_layout(post.id).unwrap_or(None);
         let hooks = crate::plugins::render_active_plugin_hooks(&db, &settings, Some(&post));
@@ -639,12 +730,17 @@ pub async fn handle_localized_cpt_single(
         let layout_json = if is_locked {
             None
         } else {
-            SsrInjector::hydrate_post_layout_json(
+            SsrInjector::hydrate_post_layout_json_with_query(
                 &db,
                 &req_ctx,
                 &settings,
                 Some(&post),
                 raw_layout.as_deref(),
+                paged.dp_tax.clone(),
+                paged.dp_term.clone(),
+                paged.dp_sort.clone(),
+                paged.dp_q.clone(),
+                paged.dp_page,
             )
             .or(raw_layout)
         };
@@ -661,14 +757,22 @@ pub async fn handle_localized_cpt_single(
             layout_json.as_deref(),
             Some(&partials),
         );
-        let final_html =
-            crate::plugins::inject_plugin_hooks_into_html(&db, &settings, Some(&post), html);
-        return db.hot_cache.store_and_serve(
-            &req_path,
-            &headers,
-            user.is_some() || is_restricted,
-            final_html,
+        let route_lang = if is_lang_prefix {
+            Some(clean_lang)
+        } else {
+            None
+        };
+        let final_html = crate::plugins::inject_plugin_hooks_into_html_with_lang(
+            &db,
+            &settings,
+            Some(&post),
+            route_lang,
+            html,
         );
+        let resp = db
+            .hot_cache
+            .store_and_serve(&cache_key, &headers, force_bypass, final_html);
+        return super::public_ssr::apply_no_store_if_guarded(resp, is_guarded);
     }
 
     if let Some(resp) = super::taxonomy_archive_render::try_handle_taxonomy_archive(
@@ -683,12 +787,18 @@ pub async fn handle_localized_cpt_single(
 
     let req_ctx = RequestContext::for_404(&req_path);
     let partials = SsrInjector::resolve_and_hydrate_partials(&db, &req_ctx, &settings);
+    let route_lang = if is_lang_prefix {
+        Some(clean_lang)
+    } else {
+        None
+    };
     (
         StatusCode::NOT_FOUND,
-        Html(crate::plugins::inject_plugin_hooks_into_html(
+        Html(crate::plugins::inject_plugin_hooks_into_html_with_lang(
             &db,
             &settings,
             None,
+            route_lang,
             templates::render_not_found_page(&settings, user.as_ref(), Some(&partials)),
         )),
     )

@@ -1854,6 +1854,10 @@ pub struct RedirectActionPayload {
     pub source_path: Option<String>,
     pub target_url: Option<String>,
     pub status_code: Option<i64>,
+    pub match_type: Option<String>,
+    pub query_match: Option<String>,
+    pub preserve_query: Option<bool>,
+    pub action_type: Option<String>,
 }
 
 pub async fn handle_api_redirects(
@@ -1885,13 +1889,30 @@ pub async fn handle_api_redirects(
                 source_path: payload.source_path.unwrap_or_default(),
                 target_url: payload.target_url.unwrap_or_else(|| "/".to_string()),
                 status_code: payload.status_code.unwrap_or(301),
+                match_type: payload
+                    .match_type
+                    .unwrap_or_else(models::default_redirect_match_type),
+                query_match: payload.query_match.unwrap_or_default(),
+                preserve_query: payload.preserve_query.unwrap_or(true),
+                action_type: payload
+                    .action_type
+                    .unwrap_or_else(models::default_redirect_action_type),
             };
             match db.create_redirect(&req) {
-                Ok(rule) => (
-                    StatusCode::OK,
-                    axum::Json(serde_json::json!({ "success": true, "redirect": rule })),
-                )
-                    .into_response(),
+                Ok(rule) => {
+                    if action == "update" {
+                        if let Some(old_id) = payload.id {
+                            if old_id > 0 && old_id != rule.id {
+                                let _ = db.delete_redirect(old_id);
+                            }
+                        }
+                    }
+                    (
+                        StatusCode::OK,
+                        axum::Json(serde_json::json!({ "success": true, "redirect": rule })),
+                    )
+                        .into_response()
+                }
                 Err(e) => crate::adapters::web::internal_json_error("Redirect creation failed", e),
             }
         }

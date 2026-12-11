@@ -108,11 +108,10 @@ pub fn page_kit_css(
     settings: &DaypressSettingsResponse,
     layout: Option<&DaypressLayout>,
 ) -> String {
-    let fallback_kit_css = if !settings.daystudio_kit_css.trim().is_empty() {
-        String::new()
-    } else {
-        DaystudioKit::default().compile_to_css()
-    };
+    if !settings.daystudio_kit_css.trim().is_empty() {
+        return String::new();
+    }
+    let fallback_kit_css = DaystudioKit::default().compile_to_css();
     match layout.and_then(|l| l.global_styles.as_ref()) {
         Some(gs) if !gs.is_null() => serde_json::from_value::<DaystudioKit>(gs.clone())
             .map(|kit| kit.compile_to_css())

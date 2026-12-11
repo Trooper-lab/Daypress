@@ -7,6 +7,27 @@ use daypress_ast::{render_layout_to_html, sanitize_ssr_html, DaypressLayout};
 use rusqlite::{params, Connection, Result};
 use std::sync::{Arc, Mutex};
 
+pub(crate) fn validate_layout_json_value(
+    val: &serde_json::Value,
+) -> std::result::Result<DaypressLayout, String> {
+    let obj = val
+        .as_object()
+        .ok_or_else(|| "layout_json must be a JSON object".to_string())?;
+    let root = obj
+        .get("root")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "layout_json must contain a 'root' object".to_string())?;
+    let root_type = root
+        .get("type")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "layout_json.root must contain a non-empty 'type' string".to_string())?;
+    let _ = root_type;
+    serde_json::from_value::<DaypressLayout>(val.clone())
+        .map_err(|e| format!("Invalid DaypressLayout schema: {e}"))
+}
+
 /// SQLite Repository managing Theme Templates and Display Conditions.
 #[derive(Clone)]
 pub struct ThemeTemplateRepository {
@@ -32,12 +53,19 @@ impl ThemeTemplateRepository {
         let mut conn = self.conn.lock().unwrap();
         let tx = conn.transaction()?;
 
-        let layout = req.layout.clone().unwrap_or_else(|| {
-            req.layout_json
-                .as_ref()
-                .and_then(|val| serde_json::from_value(val.clone()).ok())
-                .unwrap_or_default()
-        });
+        let layout = if let Some(l) = &req.layout {
+            l.clone()
+        } else if let Some(val) = &req.layout_json {
+            validate_layout_json_value(val).map_err(|msg| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    std::io::Error::new(std::io::ErrorKind::InvalidInput, msg).into(),
+                )
+            })?
+        } else {
+            DaypressLayout::default()
+        };
         let layout_str = serde_json::to_string(&layout).unwrap_or_else(|_| "{}".to_string());
         let settings = req.settings.clone().unwrap_or_default();
         let settings_str = serde_json::to_string(&settings).unwrap_or_else(|_| "{}".to_string());
@@ -344,7 +372,13 @@ impl ThemeTemplateRepository {
         let new_layout: DaypressLayout = if let Some(l) = &req.layout {
             l.clone()
         } else if let Some(val) = &req.layout_json {
-            serde_json::from_value(val.clone()).unwrap_or_default()
+            validate_layout_json_value(val).map_err(|msg| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    std::io::Error::new(std::io::ErrorKind::InvalidInput, msg).into(),
+                )
+            })?
         } else {
             serde_json::from_str(&cur_layout_json).unwrap_or_default()
         };

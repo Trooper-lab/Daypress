@@ -1241,6 +1241,15 @@ pub fn render_settings_privacy_view(
     privacy: &PrivacySettings,
     pages: &[DaypressPostResponse],
 ) -> String {
+    render_settings_privacy_view_with_secrets(settings, privacy, pages, &[])
+}
+
+pub fn render_settings_privacy_view_with_secrets(
+    settings: &DaypressSettingsResponse,
+    privacy: &PrivacySettings,
+    pages: &[DaypressPostResponse],
+    secrets: &[crate::adapters::database::secrets_repo::SecretMetadata],
+) -> String {
     let mut page_options = r#"<option value="0">&mdash; Select &mdash;</option>"#.to_string();
     for p in pages {
         let selected = if p.id == privacy.wp_page_for_privacy_policy {
@@ -1256,16 +1265,9 @@ pub fn render_settings_privacy_view(
         ));
     }
 
-    let banner_chk = if privacy.cookie_banner_enabled {
-        "checked"
-    } else {
-        ""
-    };
-    let gate_chk = if privacy.gate_builtin_analytics {
-        "checked"
-    } else {
-        ""
-    };
+    let chk = |b: bool| if b { "checked" } else { "" };
+    let banner_chk = chk(privacy.cookie_banner_enabled);
+    let gate_chk = chk(privacy.gate_builtin_analytics);
     let pos_bottom = if privacy.cookie_banner_position == "bottom-bar"
         || privacy.cookie_banner_position.is_empty()
     {
@@ -1284,12 +1286,77 @@ pub fn render_settings_privacy_view(
         ""
     };
 
+    let cm_strict = if privacy.consent_mode == "strict_opt_in" || privacy.consent_mode.is_empty() {
+        "selected"
+    } else {
+        ""
+    };
+    let cm_denied = if privacy.consent_mode == "consent_mode_default_denied" {
+        "selected"
+    } else {
+        ""
+    };
+    let cm_granted = if privacy.consent_mode == "consent_mode_default_granted" {
+        "selected"
+    } else {
+        ""
+    };
+
+    let w_cons_nec = if privacy.global_floating_widget_consent == "necessary"
+        || privacy.global_floating_widget_consent.is_empty()
+    {
+        "selected"
+    } else {
+        ""
+    };
+    let w_cons_ana = if privacy.global_floating_widget_consent == "analytics" {
+        "selected"
+    } else {
+        ""
+    };
+    let w_cons_mkt = if privacy.global_floating_widget_consent == "marketing" {
+        "selected"
+    } else {
+        ""
+    };
+
+    let secret_meta = |key: &str| -> (String, String) {
+        if let Some(m) = secrets.iter().find(|s| s.key == key && s.configured) {
+            let preview = if m.masked_preview.is_empty() {
+                "••••••••".to_string()
+            } else {
+                m.masked_preview.clone()
+            };
+            (
+                format!(
+                    r#"<span class="badge badge-published" data-secret-badge="{key}">Configured ({prev})</span>"#,
+                    key = escape_html(key),
+                    prev = escape_html(&preview),
+                ),
+                format!("Configured ({preview}) — leave blank to keep existing"),
+            )
+        } else {
+            (
+                format!(
+                    r#"<span class="badge" data-secret-badge="{key}">Not configured</span>"#,
+                    key = escape_html(key),
+                ),
+                "Not configured — enter value to encrypt & store".to_string(),
+            )
+        }
+    };
+    let (ghl_loc_badge, ghl_loc_ph) = secret_meta("ghl_location_id");
+    let (ghl_tok_badge, ghl_tok_ph) = secret_meta("ghl_api_token");
+    let (ghl_wh_badge, ghl_wh_ph) = secret_meta("ghl_webhook_signing_secret");
+
+    let payment_origins_csv = escape_html(&privacy.permissions_policy_payment_origins.join(", "));
+
     let body = format!(
         r##"
         <div class="page-header">
             <div>
-                <h1 class="page-title">Privacy &amp; Cookie Consent Settings</h1>
-                <p class="page-subtitle">Designate your official site privacy policy page and configure the native &lt;2 KB GDPR Cookie Consent Banner</p>
+                <h1 class="page-title">Privacy, Tracking &amp; Integration Secrets</h1>
+                <p class="page-subtitle">Configure GDPR Cookie Consent Mode v2, first-party tag &amp; conversion tracking, global widgets, and encrypted GoHighLevel secrets</p>
             </div>
             <div>
                 <button type="button" class="btn btn-primary" onclick="document.getElementById('privacyFormSubmit').click()">Save Changes</button>
@@ -1368,6 +1435,183 @@ pub fn render_settings_privacy_view(
             </div>
 
             <div class="day-card" style="margin-bottom: 20px;">
+                <div class="day-card-header" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                    <h2 class="day-card-title">Tracking, Consent Mode v2 &amp; Global Widget</h2>
+                    <span class="badge badge-draft">GTM / GA4 / Ads / Meta / CSP</span>
+                </div>
+                <div class="day-card-body">
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:16px;">
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" for="gtm_id">Google Tag Manager ID</label>
+                            <input type="text" id="gtm_id" class="form-input" style="font-family:var(--font-mono);" value="{gtm_id}" placeholder="GTM-XXXXXXX">
+                        </div>
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" for="ga4_id">GA4 Measurement ID</label>
+                            <input type="text" id="ga4_id" class="form-input" style="font-family:var(--font-mono);" value="{ga4_id}" placeholder="G-XXXXXXXXXX">
+                        </div>
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" for="google_ads_id">Google Ads ID</label>
+                            <input type="text" id="google_ads_id" class="form-input" style="font-family:var(--font-mono);" value="{google_ads_id}" placeholder="AW-1234567890">
+                        </div>
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" for="meta_pixel_id">Meta Pixel ID</label>
+                            <input type="text" id="meta_pixel_id" class="form-input" style="font-family:var(--font-mono);" value="{meta_pixel_id}" placeholder="1417953532975544">
+                        </div>
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" for="hotjar_id">Hotjar Site ID</label>
+                            <input type="text" id="hotjar_id" class="form-input" style="font-family:var(--font-mono);" value="{hotjar_id}" placeholder="3456789">
+                        </div>
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:1fr 2fr;gap:14px;align-items:end;margin-bottom:16px;">
+                        <div style="display:flex;flex-direction:column;gap:8px;padding-bottom:6px;">
+                            <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer;">
+                                <input type="checkbox" id="google_ads_enhanced_conversions" {ads_enh_chk}>
+                                <span>Google Ads Enhanced Conversions</span>
+                            </label>
+                            <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer;">
+                                <input type="checkbox" id="adflow_tracker_enabled" {adflow_chk}>
+                                <span>Enable AdFlow Attribution Tracker</span>
+                            </label>
+                        </div>
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" for="adflow_tracker_url">AdFlow Tracker Script URL</label>
+                            <input type="text" id="adflow_tracker_url" class="form-input" style="font-family:var(--font-mono);" value="{adflow_url}" placeholder="https://go.adpagina.nl/tracker.js">
+                        </div>
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:2fr 1fr;gap:14px;padding-top:14px;border-top:1px solid var(--rule);margin-bottom:14px;">
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" for="consent_mode">Google Consent Mode v2 Strategy</label>
+                            <select id="consent_mode" class="form-select">
+                                <option value="strict_opt_in" {cm_strict}>Strict Opt-In (hold tags until consent)</option>
+                                <option value="consent_mode_default_denied" {cm_denied}>Consent Mode v2 Default Denied (cookieless pings)</option>
+                                <option value="consent_mode_default_granted" {cm_granted}>Consent Mode v2 Default Granted</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" for="consent_wait_for_update_ms"><code>wait_for_update</code> (ms)</label>
+                            <input type="number" id="consent_wait_for_update_ms" class="form-input" style="font-family:var(--font-mono);" min="100" max="10000" value="{wait_ms}">
+                        </div>
+                    </div>
+
+                    <div style="display:flex;flex-wrap:wrap;gap:20px;margin-bottom:16px;">
+                        <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer;">
+                            <input type="checkbox" id="consent_url_passthrough" {url_pt_chk}>
+                            <span><code>url_passthrough</code> (preserve GCLID across pages without cookies)</span>
+                        </label>
+                        <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer;">
+                            <input type="checkbox" id="consent_ads_data_redaction" {ads_red_chk}>
+                            <span><code>ads_data_redaction</code> when ad_storage is denied</span>
+                        </label>
+                        <label style="display:flex;align-items:center;gap:8px;font-weight:500;cursor:pointer;">
+                            <input type="checkbox" id="attribution_capture_enabled" {attr_cap_chk}>
+                            <span>Capture UTM / GCLID / FBCLID first-touch attribution</span>
+                        </label>
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding-top:14px;border-top:1px solid var(--rule);margin-bottom:16px;">
+                        <div style="border:1px solid var(--rule);padding:12px;background:var(--paper);">
+                            <label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;margin-bottom:8px;">
+                                <input type="checkbox" id="track_tel_clicks" {tel_chk}>
+                                <span>Track <code>tel:</code> Clicks</span>
+                            </label>
+                            <input type="text" id="tel_conversion_label" class="form-input" style="font-family:var(--font-mono);font-size:12px;" value="{tel_lbl}" placeholder="AW-XXXX/tel_label">
+                        </div>
+                        <div style="border:1px solid var(--rule);padding:12px;background:var(--paper);">
+                            <label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;margin-bottom:8px;">
+                                <input type="checkbox" id="track_mailto_clicks" {mailto_chk}>
+                                <span>Track <code>mailto:</code> Clicks</span>
+                            </label>
+                            <input type="text" id="mailto_conversion_label" class="form-input" style="font-family:var(--font-mono);font-size:12px;" value="{mailto_lbl}" placeholder="AW-XXXX/mailto_label">
+                        </div>
+                        <div style="border:1px solid var(--rule);padding:12px;background:var(--paper);">
+                            <label style="display:flex;align-items:center;gap:8px;font-weight:600;cursor:pointer;margin-bottom:8px;">
+                                <input type="checkbox" id="track_whatsapp_clicks" {wa_chk}>
+                                <span>Track WhatsApp Clicks</span>
+                            </label>
+                            <input type="text" id="whatsapp_conversion_label" class="form-input" style="font-family:var(--font-mono);font-size:12px;" value="{wa_lbl}" placeholder="AW-XXXX/wa_label">
+                        </div>
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:2fr 1fr;gap:14px;padding-top:14px;border-top:1px solid var(--rule);margin-bottom:14px;">
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" for="global_floating_widget_html">Global Floating Widget HTML (e.g. chat / review badge)</label>
+                            <textarea id="global_floating_widget_html" class="form-textarea" rows="3" style="font-family:var(--font-mono);font-size:12px;" placeholder="<!-- Safe widget snippet -->">{widget_html}</textarea>
+                        </div>
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" for="global_floating_widget_consent">Widget Consent Category</label>
+                            <select id="global_floating_widget_consent" class="form-select">
+                                <option value="necessary" {w_cons_nec}>Necessary (always render)</option>
+                                <option value="analytics" {w_cons_ana}>Analytics Consent</option>
+                                <option value="marketing" {w_cons_mkt}>Marketing Consent</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;">
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" for="permissions_policy_payment_origins">Permissions-Policy <code>payment=()</code> Origins (CSV)</label>
+                            <input type="text" id="permissions_policy_payment_origins" class="form-input" style="font-family:var(--font-mono);font-size:12px;" value="{payment_origins_csv}" placeholder="self, https://checkout.stripe.com">
+                        </div>
+                        <div class="form-group" style="margin-bottom:0;">
+                            <label class="form-label" for="extra_csp_directives">Extra CSP Directives</label>
+                            <input type="text" id="extra_csp_directives" class="form-input" style="font-family:var(--font-mono);font-size:12px;" value="{extra_csp}" placeholder="frame-src 'self' https://www.youtube.com;">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="day-card" style="margin-bottom: 20px;">
+                <div class="day-card-header" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                    <h2 class="day-card-title">GoHighLevel (LeadConnector v2) Secrets</h2>
+                    <span class="badge badge-published">AEAD ChaCha20-Poly1305</span>
+                </div>
+                <div class="day-card-body">
+                    <p style="font-size: 13px; color: var(--ink-muted); line-height: 1.6; margin-bottom: 16px;">
+                        Write-only encrypted credential vault stored in SQLite (<code>daypress_site_secrets</code>). Plaintext values are never returned to the browser or exposed via REST/MCP. Leave any field blank to keep its existing value.
+                    </p>
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin-bottom:16px;">
+                        <div class="form-group" style="margin-bottom:0;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                                <label class="form-label" for="secret_ghl_location_id" style="margin-bottom:0;">GHL Location ID</label>
+                                {ghl_loc_badge}
+                            </div>
+                            <div style="display:flex;gap:6px;">
+                                <input type="password" id="secret_ghl_location_id" class="form-input" style="font-family:var(--font-mono);" value="" autocomplete="new-password" placeholder="{ghl_loc_ph}">
+                                <button type="button" class="btn btn-secondary" onclick="clearSingleSecret('ghl_location_id')" title="Clear stored secret">Clear</button>
+                            </div>
+                        </div>
+                        <div class="form-group" style="margin-bottom:0;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                                <label class="form-label" for="secret_ghl_api_token" style="margin-bottom:0;">GHL Private Integration Token</label>
+                                {ghl_tok_badge}
+                            </div>
+                            <div style="display:flex;gap:6px;">
+                                <input type="password" id="secret_ghl_api_token" class="form-input" style="font-family:var(--font-mono);" value="" autocomplete="new-password" placeholder="{ghl_tok_ph}">
+                                <button type="button" class="btn btn-secondary" onclick="clearSingleSecret('ghl_api_token')" title="Clear stored secret">Clear</button>
+                            </div>
+                        </div>
+                        <div class="form-group" style="margin-bottom:0;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                                <label class="form-label" for="secret_ghl_webhook_signing_secret" style="margin-bottom:0;">GHL Webhook Signing Secret</label>
+                                {ghl_wh_badge}
+                            </div>
+                            <div style="display:flex;gap:6px;">
+                                <input type="password" id="secret_ghl_webhook_signing_secret" class="form-input" style="font-family:var(--font-mono);" value="" autocomplete="new-password" placeholder="{ghl_wh_ph}">
+                                <button type="button" class="btn btn-secondary" onclick="clearSingleSecret('ghl_webhook_signing_secret')" title="Clear stored secret">Clear</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+                        <button type="button" class="btn btn-primary" onclick="saveGhlSecrets()">Save GHL Secrets</button>
+                        <button type="button" class="btn btn-secondary" onclick="testGhlConnection()">Test GHL Connection</button>
+                        <span id="ghlSecretsResult" style="font-size:13px;color:var(--ink-muted);"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="day-card" style="margin-bottom: 20px;">
                 <div class="day-card-header"><h2 class="day-card-title">Change your Privacy Policy page</h2></div>
                 <div class="day-card-body">
                     <p style="font-size: 13.5px; color: var(--ink-muted); line-height: 1.6; margin-bottom: 16px;">
@@ -1402,8 +1646,127 @@ pub fn render_settings_privacy_view(
         </form>
 
         <script>
+            function applySecretMetadataBadges(keys) {{
+                if (!Array.isArray(keys)) return;
+                for (const item of keys) {{
+                    const badge = document.querySelector('[data-secret-badge="' + item.key + '"]');
+                    const input = document.getElementById('secret_' + item.key);
+                    if (badge) {{
+                        if (item.configured) {{
+                            badge.className = 'badge badge-published';
+                            badge.textContent = 'Configured (' + (item.masked_preview || '••••••••') + ')';
+                        }} else {{
+                            badge.className = 'badge';
+                            badge.textContent = 'Not configured';
+                        }}
+                    }}
+                    if (input) {{
+                        input.value = '';
+                        input.placeholder = item.configured
+                            ? ('Configured (' + (item.masked_preview || '••••••••') + ') — leave blank to keep existing')
+                            : 'Not configured — enter value to encrypt & store';
+                    }}
+                }}
+            }}
+
+            async function refreshSecretMetadata() {{
+                try {{
+                    const res = await fetch('/d-admin/api/secrets');
+                    if (!res.ok) return;
+                    const data = await res.json();
+                    applySecretMetadataBadges(data.keys);
+                }} catch (_) {{}}
+            }}
+
+            async function saveGhlSecrets() {{
+                const out = document.getElementById('ghlSecretsResult');
+                const secrets = {{}};
+                for (const k of ['ghl_location_id', 'ghl_api_token', 'ghl_webhook_signing_secret']) {{
+                    const el = document.getElementById('secret_' + k);
+                    if (el && el.value.trim()) {{
+                        secrets[k] = el.value.trim();
+                    }}
+                }}
+                if (Object.keys(secrets).length === 0) {{
+                    showToast('Enter at least one non-empty secret value to update');
+                    return;
+                }}
+                out.style.color = 'var(--ink-muted)';
+                out.textContent = 'Encrypting & storing secrets...';
+                const res = await fetch('/d-admin/api/secrets', {{
+                    method: 'POST',
+                    headers: {{
+                        'Content-Type': 'application/json',
+                        'X-WP-Nonce': (window.wpApiSettings && window.wpApiSettings.nonce) || ''
+                    }},
+                    body: JSON.stringify({{ secrets }})
+                }});
+                const data = await res.json().catch(() => ({{}}));
+                if (res.ok) {{
+                    applySecretMetadataBadges(data.keys);
+                    out.style.color = 'var(--moss)';
+                    out.textContent = '✓ Secrets encrypted and persisted in SQLite.';
+                    showToast('✓ GHL secrets encrypted & saved!');
+                }} else {{
+                    out.style.color = 'var(--oxide)';
+                    out.textContent = data.message || 'Failed to save secrets.';
+                    showToast('Failed to save GHL secrets', true);
+                }}
+            }}
+
+            async function clearSingleSecret(key) {{
+                const out = document.getElementById('ghlSecretsResult');
+                const res = await fetch('/d-admin/api/secrets', {{
+                    method: 'POST',
+                    headers: {{
+                        'Content-Type': 'application/json',
+                        'X-WP-Nonce': (window.wpApiSettings && window.wpApiSettings.nonce) || ''
+                    }},
+                    body: JSON.stringify({{ key, clear: true }})
+                }});
+                const data = await res.json().catch(() => ({{}}));
+                if (res.ok) {{
+                    applySecretMetadataBadges(data.keys);
+                    if (out) {{
+                        out.style.color = 'var(--ink-muted)';
+                        out.textContent = 'Cleared ' + key + '.';
+                    }}
+                    showToast('✓ Cleared ' + key);
+                }} else {{
+                    showToast('Failed to clear ' + key, true);
+                }}
+            }}
+
+            async function testGhlConnection() {{
+                const out = document.getElementById('ghlSecretsResult');
+                out.style.color = 'var(--ink-muted)';
+                out.textContent = 'Testing GoHighLevel LeadConnector v2 connection...';
+                const res = await fetch('/wp-json/daypress/v1/integrations/ghl/test', {{
+                    method: 'POST',
+                    headers: {{
+                        'Content-Type': 'application/json',
+                        'X-WP-Nonce': (window.wpApiSettings && window.wpApiSettings.nonce) || ''
+                    }},
+                    body: JSON.stringify({{}})
+                }});
+                const data = await res.json().catch(() => ({{}}));
+                if (res.ok && data.connected) {{
+                    out.style.color = 'var(--moss)';
+                    out.textContent = '✓ ' + (data.message || 'Connected');
+                    showToast('✓ GHL connection verified!');
+                }} else {{
+                    out.style.color = 'var(--oxide)';
+                    out.textContent = data.message || 'GHL connection test failed.';
+                    showToast('GHL connection failed', true);
+                }}
+            }}
+
+            document.addEventListener('DOMContentLoaded', refreshSecretMetadata);
+
             async function savePrivacySettings(e) {{
                 e.preventDefault();
+                const originsRaw = document.getElementById('permissions_policy_payment_origins').value;
+                const paymentOrigins = originsRaw.split(',').map(s => s.trim()).filter(Boolean);
                 const payload = {{
                     wp_page_for_privacy_policy: parseInt(document.getElementById('privacy_page_id').value, 10) || 0,
                     cookie_banner_enabled: document.getElementById('cookie_banner_enabled').checked,
@@ -1415,15 +1778,41 @@ pub fn render_settings_privacy_view(
                     cookie_manage_label: document.getElementById('cookie_manage_label').value,
                     gate_builtin_analytics: document.getElementById('gate_builtin_analytics').checked,
                     analytics_scripts_html: document.getElementById('analytics_scripts_html').value,
-                    marketing_scripts_html: document.getElementById('marketing_scripts_html').value
+                    marketing_scripts_html: document.getElementById('marketing_scripts_html').value,
+                    gtm_id: document.getElementById('gtm_id').value.trim(),
+                    ga4_id: document.getElementById('ga4_id').value.trim(),
+                    google_ads_id: document.getElementById('google_ads_id').value.trim(),
+                    google_ads_enhanced_conversions: document.getElementById('google_ads_enhanced_conversions').checked,
+                    meta_pixel_id: document.getElementById('meta_pixel_id').value.trim(),
+                    hotjar_id: document.getElementById('hotjar_id').value.trim(),
+                    adflow_tracker_enabled: document.getElementById('adflow_tracker_enabled').checked,
+                    adflow_tracker_url: document.getElementById('adflow_tracker_url').value.trim(),
+                    consent_mode: document.getElementById('consent_mode').value,
+                    consent_url_passthrough: document.getElementById('consent_url_passthrough').checked,
+                    consent_ads_data_redaction: document.getElementById('consent_ads_data_redaction').checked,
+                    consent_wait_for_update_ms: parseInt(document.getElementById('consent_wait_for_update_ms').value, 10) || 500,
+                    attribution_capture_enabled: document.getElementById('attribution_capture_enabled').checked,
+                    track_tel_clicks: document.getElementById('track_tel_clicks').checked,
+                    tel_conversion_label: document.getElementById('tel_conversion_label').value.trim(),
+                    track_mailto_clicks: document.getElementById('track_mailto_clicks').checked,
+                    mailto_conversion_label: document.getElementById('mailto_conversion_label').value.trim(),
+                    track_whatsapp_clicks: document.getElementById('track_whatsapp_clicks').checked,
+                    whatsapp_conversion_label: document.getElementById('whatsapp_conversion_label').value.trim(),
+                    global_floating_widget_html: document.getElementById('global_floating_widget_html').value,
+                    global_floating_widget_consent: document.getElementById('global_floating_widget_consent').value,
+                    permissions_policy_payment_origins: paymentOrigins,
+                    extra_csp_directives: document.getElementById('extra_csp_directives').value.trim()
                 }};
                 const res = await fetch('/d-admin/api/options-privacy', {{
                     method: 'POST',
-                    headers: {{ 'Content-Type': 'application/json' }},
+                    headers: {{
+                        'Content-Type': 'application/json',
+                        'X-WP-Nonce': (window.wpApiSettings && window.wpApiSettings.nonce) || ''
+                    }},
                     body: JSON.stringify(payload)
                 }});
                 if (res.ok) {{
-                    showToast('✓ Privacy & Cookie Consent settings saved to SQLite!');
+                    showToast('✓ Privacy, Tracking & Consent settings saved to SQLite!');
                 }} else {{
                     showToast('Error updating privacy settings', true);
                 }}
@@ -1467,6 +1856,39 @@ pub fn render_settings_privacy_view(
         lbl_manage = escape_html(&privacy.cookie_manage_label),
         analytics_scripts = escape_html(&privacy.analytics_scripts_html),
         marketing_scripts = escape_html(&privacy.marketing_scripts_html),
+        gtm_id = escape_html(&privacy.gtm_id),
+        ga4_id = escape_html(&privacy.ga4_id),
+        google_ads_id = escape_html(&privacy.google_ads_id),
+        meta_pixel_id = escape_html(&privacy.meta_pixel_id),
+        hotjar_id = escape_html(&privacy.hotjar_id),
+        ads_enh_chk = chk(privacy.google_ads_enhanced_conversions),
+        adflow_chk = chk(privacy.adflow_tracker_enabled),
+        adflow_url = escape_html(&privacy.adflow_tracker_url),
+        cm_strict = cm_strict,
+        cm_denied = cm_denied,
+        cm_granted = cm_granted,
+        wait_ms = privacy.consent_wait_for_update_ms,
+        url_pt_chk = chk(privacy.consent_url_passthrough),
+        ads_red_chk = chk(privacy.consent_ads_data_redaction),
+        attr_cap_chk = chk(privacy.attribution_capture_enabled),
+        tel_chk = chk(privacy.track_tel_clicks),
+        tel_lbl = escape_html(&privacy.tel_conversion_label),
+        mailto_chk = chk(privacy.track_mailto_clicks),
+        mailto_lbl = escape_html(&privacy.mailto_conversion_label),
+        wa_chk = chk(privacy.track_whatsapp_clicks),
+        wa_lbl = escape_html(&privacy.whatsapp_conversion_label),
+        widget_html = escape_html(&privacy.global_floating_widget_html),
+        w_cons_nec = w_cons_nec,
+        w_cons_ana = w_cons_ana,
+        w_cons_mkt = w_cons_mkt,
+        payment_origins_csv = payment_origins_csv,
+        extra_csp = escape_html(&privacy.extra_csp_directives),
+        ghl_loc_badge = ghl_loc_badge,
+        ghl_loc_ph = escape_html(&ghl_loc_ph),
+        ghl_tok_badge = ghl_tok_badge,
+        ghl_tok_ph = escape_html(&ghl_tok_ph),
+        ghl_wh_badge = ghl_wh_badge,
+        ghl_wh_ph = escape_html(&ghl_wh_ph),
     );
 
     render_admin_shell("privacy", "Privacy Settings", &body, settings)

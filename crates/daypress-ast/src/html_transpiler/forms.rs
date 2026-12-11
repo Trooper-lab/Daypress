@@ -42,6 +42,12 @@ pub struct ImportedFormField {
     pub default_value: String,
     pub accept_extensions: String,
     pub max_file_size_mb: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_increment: Option<f64>,
 }
 
 impl ImportedFormField {
@@ -58,6 +64,9 @@ impl ImportedFormField {
             default_value: String::new(),
             accept_extensions: String::new(),
             max_file_size_mb: 10,
+            min: None,
+            max: None,
+            step_increment: None,
         }
     }
 }
@@ -330,8 +339,7 @@ impl Extractor {
         }
 
         let field_type = match ty.as_str() {
-            "email" | "tel" | "url" | "number" | "date" | "time" | "file" => ty.as_str(),
-            "range" => "number",
+            "email" | "tel" | "url" | "number" | "range" | "date" | "time" | "file" => ty.as_str(),
             "datetime-local" | "month" | "week" => "date",
             _ => "text",
         };
@@ -350,6 +358,16 @@ impl Extractor {
         };
         if field_type == "file" {
             f.accept_extensions = accept_to_extensions(el.attr("accept").unwrap_or(""));
+        }
+        if matches!(field_type, "range" | "number") {
+            let parse_opt = |attr_name: &str| {
+                el.attr(attr_name)
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .filter(|v| v.is_finite())
+            };
+            f.min = parse_opt("min");
+            f.max = parse_opt("max");
+            f.step_increment = parse_opt("step");
         }
         f.width = self.width(ctx, field_type);
         self.push(f);
@@ -699,5 +717,23 @@ mod tests {
         assert_eq!(accept_to_extensions(".pdf, .DOCX"), "pdf,docx");
         assert_eq!(accept_to_extensions("application/pdf,image/png"), "pdf,png");
         assert_eq!(accept_to_extensions(""), "");
+    }
+
+    #[test]
+    fn range_input_preserves_type_and_numeric_bounds() {
+        let form = first_form(
+            r#"<form><label for="b">Budget</label><input type="range" id="b" name="budget" min="5000" max="100000" step="2500" value="25000"></form>"#,
+        );
+        let spec = extract_form(&form, -1);
+        let field = spec
+            .fields
+            .iter()
+            .find(|f| f.name == "budget")
+            .expect("budget");
+        assert_eq!(field.field_type, "range");
+        assert_eq!(field.min, Some(5000.0));
+        assert_eq!(field.max, Some(100000.0));
+        assert_eq!(field.step_increment, Some(2500.0));
+        assert_eq!(field.default_value, "25000");
     }
 }

@@ -536,9 +536,9 @@ impl Database {
                             let src = format!("/{}/", old_slug.trim_matches('/'));
                             let dst = format!("/{}/", clean_slug.trim_matches('/'));
                             let _ = tx.execute(
-                                "INSERT INTO daypress_redirects (source_path, target_url, status_code, is_active)
-                                 VALUES (?1, ?2, 301, 1)
-                                 ON CONFLICT(source_path) DO UPDATE SET target_url = excluded.target_url",
+                                "INSERT INTO daypress_redirects (source_path, target_url, status_code, is_active, match_type, query_match)
+                                 VALUES (?1, ?2, 301, 1, 'exact', '')
+                                 ON CONFLICT(source_path, match_type, query_match) DO UPDATE SET target_url = excluded.target_url, is_active = 1",
                                 params![src, dst],
                             );
                         }

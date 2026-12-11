@@ -93,6 +93,15 @@ fn node_human_label(node: &DaypressNode) -> String {
         | NodeKind::ProgressBar { title, .. }
         | NodeKind::Alert { title, .. } => truncate_preview(title, 42),
         NodeKind::LanguageSwitcher { display_style, .. } => format!("Language ({})", display_style),
+        NodeKind::ExternalEmbed {
+            embed_type, src, ..
+        } => {
+            if src.trim().is_empty() {
+                embed_type.clone()
+            } else {
+                format!("{} ({})", embed_type, truncate_preview(src, 32))
+            }
+        }
         _ => String::new(),
     };
     if summary.trim().is_empty() {

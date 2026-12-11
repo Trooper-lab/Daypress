@@ -124,16 +124,20 @@ pub fn render_base_css(brand_color: &str) -> String {
 		}}
 
 		html, body {{
-			background-color: var(--bg-base);
-			color: var(--text-main);
-			font-family: var(--font-sans);
-			font-size: 15px;
-			line-height: 1.65;
 			-webkit-font-smoothing: antialiased;
 			min-height: 100vh;
 			display: flex;
 			flex-direction: column;
 			overflow-x: hidden;
+		}}
+
+		html:not(:has(.dp-design)),
+		html:not(:has(.dp-design)) body {{
+			background-color: var(--bg-base);
+			color: var(--text-main);
+			font-family: var(--font-sans);
+			font-size: 15px;
+			line-height: 1.65;
 		}}
 
 		:where(a) {{

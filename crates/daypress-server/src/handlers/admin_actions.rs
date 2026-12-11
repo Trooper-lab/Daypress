@@ -570,17 +570,24 @@ pub async fn handle_admin_options_privacy(State(db): State<Database>) -> Html<St
     let pages = db
         .get_posts("page", Some("any"), None, 50)
         .unwrap_or_default();
-    Html(templates::render_settings_privacy_view(
-        &settings, &privacy, &pages,
+    let secrets = db.list_secret_metadata().unwrap_or_default();
+    Html(templates::render_settings_privacy_view_with_secrets(
+        &settings, &privacy, &pages, &secrets,
     ))
 }
 
 pub async fn handle_api_options_privacy_save(
     State(db): State<Database>,
-    axum::Json(payload): axum::Json<models::PrivacySettings>,
+    axum::Json(patch): axum::Json<models::PrivacySettingsUpdate>,
 ) -> impl IntoResponse {
-    match db.update_privacy_settings(&payload) {
-        Ok(_) => StatusCode::OK,
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    let mut current = db.get_privacy_settings().unwrap_or_default();
+    patch.apply_to(&mut current);
+    match db.update_privacy_settings(&current) {
+        Ok(_) => (
+            StatusCode::OK,
+            axum::Json(serde_json::json!({ "success": true, "privacy": current })),
+        )
+            .into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

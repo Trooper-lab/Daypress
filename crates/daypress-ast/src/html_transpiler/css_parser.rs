@@ -580,10 +580,18 @@ fn analyze_style_rule(
         }
 
         let (clean_sel, pseudo) = extract_pseudo_target(sel);
+        let reveal_rule = pseudo == PseudoTarget::None
+            && is_scroll_reveal_selector(&clean_sel)
+            && declarations
+                .iter()
+                .any(|d| d.property == "opacity" && is_zero_opacity(&d.value));
         if selector_is_baked(&clean_sel, pseudo, context, sheet) {
             let mut native = Vec::new();
             let mut left_to_css = Vec::new();
             for decl in declarations {
+                if reveal_rule && is_scroll_reveal_hidden_decl(decl) {
+                    continue;
+                }
                 let expressed = native_declarations(decl, sheet);
                 if expressed.is_empty() {
                     if masks_any_field(&decl.property, &decl.value) {
@@ -614,13 +622,17 @@ fn analyze_style_rule(
                 });
             }
         } else if let Some(reduced) = reduce_to_static_selector(sel, sheet) {
-            sheet.dynamic_rules.push(DynamicRule {
-                selector: reduced,
-                declarations: declarations
-                    .iter()
-                    .map(|d| (d.property.clone(), d.value.clone()))
-                    .collect(),
-            });
+            let filtered: Vec<(String, String)> = declarations
+                .iter()
+                .filter(|d| !(reveal_rule && is_scroll_reveal_hidden_decl(d)))
+                .map(|d| (d.property.clone(), d.value.clone()))
+                .collect();
+            if !filtered.is_empty() {
+                sheet.dynamic_rules.push(DynamicRule {
+                    selector: reduced,
+                    declarations: filtered,
+                });
+            }
         }
     }
 }
@@ -689,6 +701,124 @@ fn selector_is_dead(sel: &str, sheet: &ParsedStylesheet) -> bool {
         i += 1;
     }
     false
+}
+
+pub(super) fn is_zero_opacity(val: &str) -> bool {
+    let v = val.trim().trim_end_matches('%').trim();
+    v.parse::<f32>().is_ok_and(|n| n == 0.0)
+}
+
+pub(super) fn has_scroll_reveal_class_token(token: &str) -> bool {
+    let lower = token.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return false;
+    }
+    lower == "reveal"
+        || lower.starts_with("reveal-")
+        || lower.ends_with("-reveal")
+        || lower.starts_with("aos-")
+        || lower == "aos"
+        || lower == "gsap"
+        || lower.starts_with("gsap-")
+        || lower.ends_with("-gsap")
+        || matches!(
+            lower.as_str(),
+            "animate-on-scroll"
+                | "scroll-reveal"
+                | "scroll-fade"
+                | "scroll-anim"
+                | "fade-up"
+                | "fade-in-up"
+                | "slide-up"
+                | "will-reveal"
+                | "anim-hidden"
+        )
+}
+
+pub(super) fn is_scroll_reveal_transform(val: &str) -> bool {
+    let lower = val.trim().to_ascii_lowercase();
+    lower.contains("translatey(") || lower.contains("translate3d(") || lower.contains("translatex(")
+}
+
+fn is_scroll_reveal_selector(sel: &str) -> bool {
+    let lower = sel.to_ascii_lowercase();
+    if lower.contains(":hover")
+        || lower.contains(":focus")
+        || lower.contains(":active")
+        || lower.contains(":checked")
+        || lower.contains(":target")
+        || lower.contains(".nav-open")
+        || lower.contains(".is-open")
+    {
+        return false;
+    }
+    if lower.contains("[data-aos")
+        || lower.contains("[data-reveal")
+        || lower.contains("[data-gsap")
+        || lower.contains("[data-scroll")
+        || lower.contains("[data-animate")
+    {
+        return true;
+    }
+    let has_opacity_zero_and_translate = lower.contains(".opacity-0")
+        && (lower.contains("translate-y-")
+            || lower.contains("translate-x-")
+            || lower.contains("scale-")
+            || lower.contains("reveal")
+            || lower.contains("aos")
+            || lower.contains("gsap"));
+    if has_opacity_zero_and_translate {
+        return true;
+    }
+    // Check dot-prefixed class tokens in the selector
+    let mut rest = lower.as_str();
+    while let Some(dot_idx) = rest.find('.') {
+        let after_dot = &rest[dot_idx + 1..];
+        let end = after_dot
+            .find(|c: char| !c.is_alphanumeric() && c != '-' && c != '_')
+            .unwrap_or(after_dot.len());
+        let token = &after_dot[..end];
+        if has_scroll_reveal_class_token(token) {
+            return true;
+        }
+        rest = &after_dot[end..];
+    }
+    false
+}
+
+fn is_scroll_reveal_hidden_decl(decl: &Declaration) -> bool {
+    (decl.property == "opacity" && is_zero_opacity(&decl.value))
+        || (decl.property == "visibility" && decl.value.trim().eq_ignore_ascii_case("hidden"))
+        || (decl.property == "transform" && is_scroll_reveal_transform(&decl.value))
+}
+
+fn sheet_has_scroll_reveal_hiding(sheet: &ParsedStylesheet, coverage: &DesignCoverage<'_>) -> bool {
+    if sheet
+        .present_classes
+        .iter()
+        .any(|c| has_scroll_reveal_class_token(c))
+    {
+        return true;
+    }
+    let has_paired_opacity_zero = coverage.elements.iter().any(|(el, _)| {
+        let classes = el.classes();
+        let has_op0 = classes.iter().any(|c| c.eq_ignore_ascii_case("opacity-0"));
+        let has_motion = classes.iter().any(|c| {
+            let l = c.to_ascii_lowercase();
+            l.starts_with("translate-y-")
+                || l.starts_with("translate-x-")
+                || has_scroll_reveal_class_token(&l)
+        });
+        let has_reveal_attr = el.attrs.keys().any(|k| {
+            let l = k.to_ascii_lowercase();
+            l.starts_with("data-aos")
+                || l.starts_with("data-reveal")
+                || l.starts_with("data-gsap")
+                || l.starts_with("data-scroll")
+        });
+        (has_op0 && has_motion) || has_reveal_attr
+    });
+    has_paired_opacity_zero
 }
 
 /// A value's literal behind `var(--x)` references to `:root` tokens (fallbacks are ignored).
@@ -1395,11 +1525,20 @@ fn kept_declarations(
         }
     };
     let (clean_sel, pseudo) = extract_pseudo_target(sel);
+    let reveal_rule = pseudo == PseudoTarget::None
+        && is_scroll_reveal_selector(&clean_sel)
+        && declarations
+            .iter()
+            .any(|d| d.property == "opacity" && is_zero_opacity(&d.value));
     if is_pseudo_element_selector(sel)
         || sel.contains("[data-theme")
         || !selector_is_baked(&clean_sel, pseudo, context, sheet)
     {
-        return declarations.iter().map(write).collect();
+        return declarations
+            .iter()
+            .filter(|d| !(reveal_rule && is_scroll_reveal_hidden_decl(d)))
+            .map(write)
+            .collect();
     }
     let matched: Vec<_> = coverage
         .elements
@@ -1408,6 +1547,7 @@ fn kept_declarations(
         .collect();
     declarations
         .iter()
+        .filter(|d| !(reveal_rule && is_scroll_reveal_hidden_decl(d)))
         .filter(|d| {
             !matched.iter().all(|(el, _)| {
                 coverage
@@ -1954,6 +2094,15 @@ pub fn build_daystudio_kit(
         custom_css.push_str(IMPORTED_DESIGN_PRELUDE_CSS);
         custom_css.push('\n');
         custom_css.push_str(serialize_design_css(sheet, coverage, &aliases).trim());
+    }
+    if sheet_has_scroll_reveal_hiding(sheet, coverage) {
+        if !custom_css.is_empty() {
+            custom_css.push('\n');
+        }
+        custom_css.push_str(
+            "/* Daypress scroll-reveal progressive visibility fallback (scripts stripped on import) */\n\
+             .dp-design [class*=\"reveal\"], .dp-design [data-aos], .dp-design [data-reveal], .dp-design [data-gsap], .dp-design .opacity-0[class*=\"translate-y-\"], .dp-design .opacity-0[class*=\"gsap\"], .dp-design .opacity-0[class*=\"aos\"] { opacity: 1 !important; transform: none !important; visibility: visible !important; }",
+        );
     }
 
     DaystudioKit {

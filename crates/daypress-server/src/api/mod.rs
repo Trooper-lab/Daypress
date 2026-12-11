@@ -632,6 +632,16 @@ fn daypress_v1_routes() -> Router<Database> {
             "/migration/signoff",
             get(migration_corpus_signoff_v1_handler).post(migration_corpus_signoff_v1_handler),
         )
+        // GoHighLevel (LeadConnector v2) CRM Integration & Retry Queue
+        .route(
+            "/integrations/ghl/test",
+            axum::routing::post(test_ghl_connection_v1_handler),
+        )
+        .route("/integrations/ghl/queue", get(list_ghl_queue_v1_handler))
+        .route(
+            "/integrations/ghl/retry/{job_id}",
+            axum::routing::post(retry_ghl_job_v1_handler),
+        )
 }
 
 pub async fn rest_index_root(State(db): State<Database>) -> Json<Value> {

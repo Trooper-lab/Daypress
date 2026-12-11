@@ -21,6 +21,7 @@ pub struct QueryPostParams {
     pub preview_token: Option<String>,
     pub subscriber_token: Option<String>,
     pub lang: Option<String>,
+    pub dp_lead: Option<String>,
 }
 
 /// `?paged=N` and Collection Grid filter parameters on archive and single listings.
@@ -39,6 +40,7 @@ pub struct PagedQuery {
     pub preview_token: Option<String>,
     pub subscriber_token: Option<String>,
     pub lang: Option<String>,
+    pub dp_lead: Option<String>,
 }
 
 /// Parses the `N` of a `/page/N/` URL; anything but a positive number is `None` (a 404).

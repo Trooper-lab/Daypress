@@ -10,10 +10,630 @@ pub use super::head_meta::plain_text_excerpt;
 use super::head_meta::{render_head_meta, HeadMetaOutput};
 use super::site_chrome;
 use crate::auth::AuthUser;
-use crate::models::{DaypressPostResponse, DaypressSettingsResponse};
-use crate::templates::utils::escape_html;
+use crate::models::{CustomFontFace, DaypressPostResponse, DaypressSettingsResponse};
+use crate::templates::utils::{escape_html, escape_style_tag_contents};
 use crate::theme_builder::models::ResolvedThemePartials;
-use daypress_ast::sanitize_ssr_html;
+use daypress_ast::{sanitize_editor_html, sanitize_ssr_html};
+
+fn sanitize_tracking_token(raw: &str, max_len: usize) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_' || *c == '/')
+        .take(max_len)
+        .collect()
+}
+
+fn sanitize_digits(raw: &str, max_len: usize) -> String {
+    raw.trim()
+        .chars()
+        .filter(|c| c.is_ascii_digit())
+        .take(max_len)
+        .collect()
+}
+
+fn escape_js_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\'' => out.push_str("\\'"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '<' => out.push_str("\\x3C"),
+            '>' => out.push_str("\\x3E"),
+            '&' => out.push_str("\\x26"),
+            '/' => out.push_str("\\/"),
+            c if !c.is_control() => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn sanitize_font_url(raw: &str) -> String {
+    let candidate = daypress_ast::sanitize_media_url(raw.trim());
+    if candidate.is_empty() {
+        return String::new();
+    }
+    let valid_scheme = (candidate.starts_with('/') && !candidate.starts_with("//"))
+        || candidate.starts_with("https://")
+        || candidate.starts_with("http://");
+    if !valid_scheme
+        || candidate
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\'' | '(' | ')' | '\\' | '<' | '>'))
+    {
+        return String::new();
+    }
+    candidate
+}
+
+pub fn render_custom_fonts_css(fonts: &[CustomFontFace]) -> String {
+    let mut css = String::new();
+    for f in fonts {
+        let family: String = f
+            .family
+            .trim()
+            .chars()
+            .filter(|c| !c.is_control() && !matches!(c, '"' | '\'' | ';' | '{' | '}' | '<' | '>'))
+            .take(100)
+            .collect();
+        let url = sanitize_font_url(&f.url);
+        if family.is_empty() || url.is_empty() {
+            continue;
+        }
+        let weight: String = f
+            .weight
+            .trim()
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
+            .take(24)
+            .collect();
+        let weight = if weight.is_empty() {
+            "400".to_string()
+        } else {
+            weight
+        };
+        let style = match f.style.trim().to_ascii_lowercase().as_str() {
+            "italic" => "italic",
+            "oblique" => "oblique",
+            _ => "normal",
+        };
+        let format = match f.format.trim().to_ascii_lowercase().as_str() {
+            "woff" => "woff",
+            "ttf" | "truetype" => "truetype",
+            "otf" | "opentype" => "opentype",
+            _ => "woff2",
+        };
+        css.push_str(&format!(
+            "@font-face {{ font-family: \"{family}\"; src: url(\"{url}\") format(\"{format}\"); font-weight: {weight}; font-style: {style}; font-display: swap; }}\n"
+        ));
+    }
+    css
+}
+
+pub fn inject_custom_fonts_into_head(html: String, fonts: &[CustomFontFace]) -> String {
+    let css = render_custom_fonts_css(fonts);
+    if css.trim().is_empty() {
+        return html;
+    }
+    let block = format!(
+        "\n\t<style id=\"daypress-custom-fonts\">\n{}\t</style>",
+        escape_style_tag_contents(&css)
+    );
+    if let Some(pos) = html.find("<style id=\"daystudio-kit-css\">") {
+        let mut out = String::with_capacity(html.len() + block.len());
+        out.push_str(&html[..pos]);
+        out.push_str(block.trim_start_matches('\n').trim_start_matches('\t'));
+        out.push_str("\n\t");
+        out.push_str(&html[pos..]);
+        out
+    } else if let Some(pos) = html
+        .find("<style id=\"daypress-typography\">")
+        .or_else(|| html.find("<style id=\"daypress-custom-css\">"))
+        .or_else(|| html.find("</head>"))
+    {
+        let mut out = String::with_capacity(html.len() + block.len());
+        out.push_str(&html[..pos]);
+        out.push_str(block.trim_start_matches('\n').trim_start_matches('\t'));
+        out.push_str("\n\t");
+        out.push_str(&html[pos..]);
+        out
+    } else {
+        html
+    }
+}
+
+fn render_tracking_and_consent_head(settings: &DaypressSettingsResponse) -> (String, String) {
+    let priv_cfg = &settings.privacy_settings;
+    let gtm_id = sanitize_tracking_token(&priv_cfg.gtm_id, 32);
+    let ga4_id = sanitize_tracking_token(&priv_cfg.ga4_id, 32);
+    let ads_id = sanitize_tracking_token(&priv_cfg.google_ads_id, 32);
+    let meta_id = sanitize_digits(&priv_cfg.meta_pixel_id, 32);
+    let hotjar_id = sanitize_digits(&priv_cfg.hotjar_id, 16);
+    let adflow_url = if priv_cfg.adflow_tracker_enabled {
+        let candidate = daypress_ast::sanitize_media_url(priv_cfg.adflow_tracker_url.trim());
+        if (candidate.starts_with("https://")
+            || (candidate.starts_with('/') && !candidate.starts_with("//")))
+            && !candidate
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '"' | '\'' | '<' | '>'))
+        {
+            candidate
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+
+    let has_any_tag = !gtm_id.is_empty()
+        || !ga4_id.is_empty()
+        || !ads_id.is_empty()
+        || !meta_id.is_empty()
+        || !hotjar_id.is_empty()
+        || !adflow_url.is_empty();
+    let emit_consent =
+        has_any_tag || priv_cfg.cookie_banner_enabled || priv_cfg.consent_mode != "strict_opt_in";
+
+    let strict_gate = priv_cfg.cookie_banner_enabled && priv_cfg.consent_mode == "strict_opt_in";
+
+    let mut head = String::new();
+    let mut body_noscript = String::new();
+
+    if emit_consent {
+        let default_granted = priv_cfg.consent_mode == "consent_mode_default_granted";
+        let wait_ms = priv_cfg.consent_wait_for_update_ms.clamp(100, 10_000);
+        let url_pt_js = if priv_cfg.consent_url_passthrough {
+            "gtag('set','url_passthrough',true);"
+        } else {
+            ""
+        };
+        let ads_redact_js = if priv_cfg.consent_ads_data_redaction {
+            "gtag('set','ads_data_redaction',true);"
+        } else {
+            ""
+        };
+        let enh_conv_js = if priv_cfg.google_ads_enhanced_conversions {
+            "gtag('set','allow_enhanced_conversions',true);"
+        } else {
+            ""
+        };
+        head.push_str(&format!(
+            r#"
+	<script id="dp-consent-mode-v2">
+	(function(){{
+		window.dataLayer = window.dataLayer || [];
+		function gtag(){{ window.dataLayer.push(arguments); }}
+		window.gtag = window.gtag || gtag;
+		var saved = null;
+		try {{
+			var raw = localStorage.getItem('daypress_cookie_consent');
+			if (raw) saved = JSON.parse(raw);
+		}} catch(e) {{}}
+		var defG = {default_granted};
+		var aG = saved ? !!saved.analytics : defG;
+		var mG = saved ? !!saved.marketing : defG;
+		window.__dpConsentState = {{ analytics: aG, marketing: mG }};
+		gtag('consent', 'default', {{
+			ad_storage: mG ? 'granted' : 'denied',
+			analytics_storage: aG ? 'granted' : 'denied',
+			ad_user_data: mG ? 'granted' : 'denied',
+			ad_personalization: mG ? 'granted' : 'denied',
+			wait_for_update: {wait_ms}
+		}});
+		{url_pt_js}{ads_redact_js}{enh_conv_js}
+	}})();
+	</script>"#
+        ));
+    }
+
+    let script_open = |cat: &str| -> String {
+        if strict_gate {
+            format!(r#"<script type="text/plain" data-cookie-category="{cat}">"#)
+        } else {
+            "<script>".to_string()
+        }
+    };
+
+    if !gtm_id.is_empty() {
+        let open = script_open("analytics");
+        let gtm_js = escape_js_string(&gtm_id);
+        let gtm_attr = escape_html(&gtm_id);
+        head.push_str(&format!(
+            r#"
+	{open}(function(w,d,s,l,i){{w[l]=w[l]||[];w[l].push({{'gtm.start':new Date().getTime(),event:'gtm.js'}});var f=d.getElementsByTagName(s)[0],j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src='https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);}})(window,document,'script','dataLayer','{gtm_js}');</script>"#
+        ));
+        body_noscript.push_str(&format!(
+            r#"<noscript><iframe src="https://www.googletagmanager.com/ns.html?id={gtm_attr}" height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>"#
+        ));
+    }
+
+    let primary_gtag = if !ga4_id.is_empty() {
+        ga4_id.as_str()
+    } else {
+        ads_id.as_str()
+    };
+    if !primary_gtag.is_empty() {
+        let cat = if !ga4_id.is_empty() {
+            "analytics"
+        } else {
+            "marketing"
+        };
+        let gtag_src = format!(
+            "https://www.googletagmanager.com/gtag/js?id={}",
+            escape_html(primary_gtag)
+        );
+        if strict_gate {
+            head.push_str(&format!(
+                r#"
+	<script type="text/plain" data-cookie-category="{cat}" async src="{gtag_src}"></script>"#
+            ));
+        } else {
+            head.push_str(&format!(
+                r#"
+	<script async src="{gtag_src}"></script>"#
+            ));
+        }
+        let open = script_open(cat);
+        let mut cfg_calls = String::from("window.dataLayer=window.dataLayer||[];function gtag(){window.dataLayer.push(arguments);}window.gtag=window.gtag||gtag;gtag('js',new Date());");
+        if !ga4_id.is_empty() {
+            cfg_calls.push_str(&format!("gtag('config','{}');", escape_js_string(&ga4_id)));
+        }
+        if !ads_id.is_empty() {
+            if priv_cfg.google_ads_enhanced_conversions {
+                cfg_calls.push_str(&format!(
+                    "gtag('config','{}',{{allow_enhanced_conversions:true}});",
+                    escape_js_string(&ads_id)
+                ));
+            } else {
+                cfg_calls.push_str(&format!("gtag('config','{}');", escape_js_string(&ads_id)));
+            }
+        }
+        head.push_str(&format!("\n\t{open}{cfg_calls}</script>"));
+    }
+
+    if !meta_id.is_empty() {
+        let open = script_open("marketing");
+        let meta_js = escape_js_string(&meta_id);
+        let meta_attr = escape_html(&meta_id);
+        head.push_str(&format!(
+            r#"
+	{open}
+	!function(f,b,e,v,n,t,s){{if(f.fbq)return;n=f.fbq=function(){{n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)}};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
+	var _dpMkt = window.__dpConsentState ? !!window.__dpConsentState.marketing : false;
+	fbq('consent', _dpMkt ? 'grant' : 'revoke');
+	fbq('init', '{meta_js}');
+	fbq('track', 'PageView');
+	</script>
+	<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id={meta_attr}&ev=PageView&noscript=1" alt="" /></noscript>"#
+        ));
+    }
+
+    if !hotjar_id.is_empty() {
+        let open = script_open("analytics");
+        let hj_js = escape_js_string(&hotjar_id);
+        head.push_str(&format!(
+            r#"
+	{open}(function(h,o,t,j,a,r){{h.hj=h.hj||function(){{(h.hj.q=h.hj.q||[]).push(arguments)}};h._hjSettings={{hjid:{hj_js},hjsv:6}};a=o.getElementsByTagName('head')[0];r=o.createElement('script');r.async=1;r.src=t+h._hjSettings.hjid+j+h._hjSettings.hjsv;a.appendChild(r);}})(window,document,'https://static.hotjar.com/c/hotjar-','.js?sv=');</script>"#
+        ));
+    }
+
+    if !adflow_url.is_empty() {
+        let url_esc = escape_html(&adflow_url);
+        if strict_gate {
+            head.push_str(&format!(
+                r#"
+	<script type="text/plain" data-cookie-category="marketing" async src="{url_esc}"></script>"#
+            ));
+        } else {
+            head.push_str(&format!(
+                r#"
+	<script async src="{url_esc}"></script>"#
+            ));
+        }
+    }
+
+    (head, body_noscript)
+}
+
+fn render_attribution_and_hooks_head(settings: &DaypressSettingsResponse) -> String {
+    let priv_cfg = &settings.privacy_settings;
+    let mut out = String::new();
+
+    if priv_cfg.attribution_capture_enabled {
+        out.push_str(
+            r#"
+	<script id="dp-attribution-script">
+	(function(){
+		var SS_KEY = 'dp_attribution';
+		var FT_KEY = 'dp_attribution_ft';
+		var FT_TTL_MS = 30 * 86400 * 1000;
+		var KEYS = ['utm_source','utm_medium','utm_campaign','utm_term','utm_content','gclid','wbraid','gbraid','fbclid','msclkid','ttclid'];
+		function readCookie(name) {
+			try {
+				var m = document.cookie.match(new RegExp('(?:^|;\\s*)' + name + '=([^;]*)'));
+				return m ? decodeURIComponent(m[1]) : '';
+			} catch(e) { return ''; }
+		}
+		function parseGclAw() {
+			var raw = readCookie('_gcl_aw');
+			if (!raw) return '';
+			var parts = raw.split('.');
+			return parts.length >= 3 ? parts.slice(2).join('.') : '';
+		}
+		function extReferrer() {
+			try {
+				if (!document.referrer) return '';
+				var u = new URL(document.referrer);
+				return (u.hostname && u.hostname !== window.location.hostname) ? document.referrer : '';
+			} catch(e) { return ''; }
+		}
+		function detectChannel(d, ref) {
+			var src = (d.utm_source || '').toLowerCase();
+			var med = (d.utm_medium || '').toLowerCase();
+			if (d.gclid || d.wbraid || d.gbraid || (src === 'google' && (med === 'cpc' || med === 'ppc' || med === 'paid'))) return 'Google Ads';
+			if (d.fbclid || ((src === 'facebook' || src === 'meta' || src === 'instagram' || src === 'fb' || src === 'ig') && (med === 'cpc' || med === 'paid' || med === 'paidsocial' || med === 'paid_social'))) return 'Meta Ads';
+			if (d.msclkid || (src === 'bing' && (med === 'cpc' || med === 'ppc'))) return 'Microsoft Ads';
+			if (d.ttclid || (src === 'tiktok' && (med === 'cpc' || med === 'paid'))) return 'TikTok Ads';
+			if (med === 'email' || src === 'newsletter') return 'Email';
+			if (src) return d.utm_source + (d.utm_medium ? ' / ' + d.utm_medium : '');
+			var rl = (ref || '').toLowerCase();
+			if (rl.indexOf('google.') !== -1) return 'Google Organisch';
+			if (rl.indexOf('facebook.') !== -1 || rl.indexOf('instagram.') !== -1 || rl.indexOf('fb.com') !== -1) return 'Meta Organisch';
+			if (rl.indexOf('bing.') !== -1) return 'Bing Organisch';
+			if (rl) return 'Referral';
+			return 'Direct';
+		}
+		var sp = new URLSearchParams(window.location.search || '');
+		var incoming = {};
+		var hasSignal = false;
+		KEYS.forEach(function(k) {
+			var v = sp.get(k);
+			if (v !== null && v.trim() !== '') {
+				incoming[k] = v.trim();
+				hasSignal = true;
+			}
+		});
+		if (!incoming.gclid) {
+			var gclCookie = parseGclAw();
+			if (gclCookie) incoming.gclid = gclCookie;
+		}
+		var prevSs = {};
+		try {
+			var rawSs = sessionStorage.getItem(SS_KEY);
+			if (rawSs) prevSs = JSON.parse(rawSs) || {};
+		} catch(e) {}
+		var ref = prevSs.referrer || extReferrer();
+		var merged = {};
+		KEYS.forEach(function(k) {
+			merged[k] = incoming[k] || prevSs[k] || '';
+		});
+		merged.landing_page = prevSs.landing_page || window.location.href;
+		merged.landing_url = merged.landing_page;
+		merged.source_url = window.location.pathname + window.location.search;
+		merged.referrer = ref;
+		merged.captured_at = (hasSignal || !prevSs.captured_at) ? new Date().toISOString() : prevSs.captured_at;
+		merged.channel = detectChannel(merged, ref);
+		merged.attribution_channel = merged.channel;
+		try { sessionStorage.setItem(SS_KEY, JSON.stringify(merged)); } catch(e) {}
+
+		var ft = null;
+		try {
+			var rawFt = localStorage.getItem(FT_KEY);
+			if (rawFt) {
+				var parsedFt = JSON.parse(rawFt);
+				if (parsedFt && (!parsedFt.expires_at || parsedFt.expires_at > Date.now())) ft = parsedFt;
+			}
+		} catch(e) {}
+		if (!ft) {
+			ft = Object.assign({}, merged, { expires_at: Date.now() + FT_TTL_MS });
+			try { localStorage.setItem(FT_KEY, JSON.stringify(ft)); } catch(e) {}
+		}
+
+		function currentData() {
+			var out = {};
+			var src = merged;
+			try {
+				var raw = sessionStorage.getItem(SS_KEY);
+				if (raw) src = JSON.parse(raw) || merged;
+			} catch(e) {}
+			KEYS.forEach(function(k) { out[k] = src[k] || (ft && ft[k]) || ''; });
+			out.landing_page = src.landing_page || (ft && ft.landing_page) || window.location.href;
+			out.landing_url = out.landing_page;
+			out.source_url = window.location.pathname + window.location.search;
+			out.referrer = src.referrer || (ft && ft.referrer) || '';
+			out.captured_at = src.captured_at || new Date().toISOString();
+			out.channel = src.channel || (ft && ft.channel) || 'Direct';
+			out.attribution_channel = out.channel;
+			return out;
+		}
+		function hydrateForms(root) {
+			var d = currentData();
+			var map = {
+				_utm_source: d.utm_source,
+				_utm_medium: d.utm_medium,
+				_utm_campaign: d.utm_campaign,
+				_utm_term: d.utm_term,
+				_utm_content: d.utm_content,
+				_gclid: d.gclid,
+				_wbraid: d.wbraid,
+				_gbraid: d.gbraid,
+				_fbclid: d.fbclid,
+				_msclkid: d.msclkid,
+				_ttclid: d.ttclid,
+				_landing_url: d.landing_page,
+				_source_url: d.source_url,
+				_referrer: d.referrer,
+				_attribution_channel: d.channel
+			};
+			var scope = root || document;
+			if (!scope.querySelectorAll) return;
+			scope.querySelectorAll('form[data-dp-form], form.dp-form').forEach(function(form) {
+				Object.keys(map).forEach(function(name) {
+					var val = map[name];
+					if (!val) return;
+					var inp = form.querySelector('input[name="' + name + '"]');
+					if (!inp) {
+						inp = document.createElement('input');
+						inp.type = 'hidden';
+						inp.name = name;
+						form.appendChild(inp);
+					}
+					if (!inp.value) inp.value = String(val);
+				});
+			});
+		}
+		window.dpAttribution = {
+			get: currentData,
+			firstTouch: function() { return ft || currentData(); },
+			hydrate: hydrateForms
+		};
+		if (document.readyState === 'loading') {
+			document.addEventListener('DOMContentLoaded', function() { hydrateForms(document); });
+		} else {
+			hydrateForms(document);
+		}
+	})();
+	</script>"#,
+        );
+    }
+
+    if priv_cfg.track_tel_clicks || priv_cfg.track_mailto_clicks || priv_cfg.track_whatsapp_clicks {
+        let track_tel = priv_cfg.track_tel_clicks;
+        let tel_label = escape_js_string(priv_cfg.tel_conversion_label.trim());
+        let track_mailto = priv_cfg.track_mailto_clicks;
+        let mailto_label = escape_js_string(priv_cfg.mailto_conversion_label.trim());
+        let track_wa = priv_cfg.track_whatsapp_clicks;
+        let wa_label = escape_js_string(priv_cfg.whatsapp_conversion_label.trim());
+        out.push_str(&format!(
+            r#"
+	<script id="dp-click-conversion-hooks">
+	(function(){{
+		function fireClickConv(evName, sendTo, href) {{
+			try {{
+				window.dataLayer = window.dataLayer || [];
+				window.dataLayer.push({{ event: evName, link_url: href }});
+			}} catch(e) {{}}
+			try {{
+				if (sendTo && typeof window.gtag === 'function') {{
+					window.gtag('event', 'conversion', {{ send_to: sendTo }});
+				}}
+			}} catch(e) {{}}
+			try {{
+				if (typeof window.fbq === 'function') {{
+					window.fbq('track', 'Contact', {{ content_name: evName }});
+				}}
+			}} catch(e) {{}}
+			try {{
+				if (navigator.sendBeacon) {{
+					navigator.sendBeacon('/__daypress_event?name=' + encodeURIComponent(evName), JSON.stringify({{ href: href, page: window.location.pathname }}));
+				}}
+			}} catch(e) {{}}
+		}}
+		document.addEventListener('click', function(e) {{
+			var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+			if (!a) return;
+			var href = (a.getAttribute('href') || '').trim();
+			var low = href.toLowerCase();
+			if ({track_tel} && low.indexOf('tel:') === 0) {{
+				fireClickConv('tel_click', '{tel_label}', href);
+			}} else if ({track_mailto} && low.indexOf('mailto:') === 0) {{
+				fireClickConv('mailto_click', '{mailto_label}', href);
+			}} else if ({track_wa} && (low.indexOf('wa.me/') !== -1 || low.indexOf('api.whatsapp.com') !== -1)) {{
+				fireClickConv('whatsapp_click', '{wa_label}', href);
+			}}
+		}}, true);
+	}})();
+	</script>"#
+        ));
+    }
+
+    let rules_raw = priv_cfg.hash_query_route_rules.trim();
+    if !rules_raw.is_empty() && rules_raw != "[]" && rules_raw != "{}" {
+        if let Ok(parsed_rules) = serde_json::from_str::<serde_json::Value>(rules_raw) {
+            let safe_json = serde_json::to_string(&parsed_rules)
+                .unwrap_or_else(|_| "[]".to_string())
+                .replace("</", "<\\/");
+            out.push_str(&format!(
+                r#"
+	<script id="dp-hash-query-router">
+	(function(){{
+		var rules = {safe_json};
+		if (!Array.isArray(rules)) return;
+		function applyRules() {{
+			var h = (window.location.hash || '').toLowerCase();
+			var sp = new URLSearchParams(window.location.search || '');
+			rules.forEach(function(r) {{
+				if (!r || typeof r !== 'object') return;
+				var matched = false;
+				if (r.hash && h === String(r.hash).toLowerCase()) matched = true;
+				if (r.hash_prefix && h.indexOf(String(r.hash_prefix).toLowerCase()) === 0) matched = true;
+				if (r.query_param) {{
+					var qv = sp.get(String(r.query_param));
+					if (qv !== null && (!r.query_value || String(qv).toLowerCase() === String(r.query_value).toLowerCase())) matched = true;
+				}}
+				if (!matched) return;
+				if (r.event_name) {{
+					window.dataLayer = window.dataLayer || [];
+					window.dataLayer.push({{ event: String(r.event_name), hash: h }});
+				}}
+				if (r.action === 'open_modal' && r.target) {{
+					var el = document.querySelector(String(r.target));
+					if (el) el.style.display = 'flex';
+				}} else if (r.action === 'click_selector' && r.target) {{
+					var btn = document.querySelector(String(r.target));
+					if (btn && typeof btn.click === 'function') btn.click();
+				}} else if (r.action === 'redirect' && r.target) {{
+					var t = String(r.target);
+					if (/^\/(?!\/)/.test(t)) window.location.replace(t);
+				}}
+			}});
+		}}
+		if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyRules);
+		else applyRules();
+		window.addEventListener('hashchange', applyRules);
+	}})();
+	</script>"#
+            ));
+        }
+    }
+
+    out
+}
+
+fn render_global_floating_widget(settings: &DaypressSettingsResponse) -> String {
+    let priv_cfg = &settings.privacy_settings;
+    let raw = priv_cfg.global_floating_widget_html.trim();
+    if raw.is_empty() {
+        return String::new();
+    }
+    let clean = sanitize_editor_html(raw);
+    if clean.trim().is_empty() {
+        return String::new();
+    }
+    let consent_cat = match priv_cfg
+        .global_floating_widget_consent
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "analytics" => "analytics",
+        "marketing" => "marketing",
+        _ => "necessary",
+    };
+    if consent_cat != "necessary"
+        && priv_cfg.cookie_banner_enabled
+        && priv_cfg.consent_mode == "strict_opt_in"
+    {
+        format!(
+            r#"<div id="dp-global-floating-widget" data-dp-widget-consent="{consent_cat}"></div><template id="dp-global-widget-tpl" data-cookie-category="{consent_cat}">{clean}</template>"#
+        )
+    } else {
+        format!(r#"<div id="dp-global-floating-widget">{clean}</div>"#)
+    }
+}
 
 fn render_cookie_consent_banner(settings: &DaypressSettingsResponse) -> String {
     let priv_cfg = &settings.privacy_settings;
@@ -129,9 +749,26 @@ fn render_cookie_consent_banner(settings: &DaypressSettingsResponse) -> String {
 		if (tpl && tpl.content) {{
 			document.head.appendChild(tpl.content.cloneNode(true));
 		}}
+		var wTpl = document.querySelector('template#dp-global-widget-tpl[data-cookie-category="' + cat + '"]');
+		var wTarget = document.getElementById('dp-global-floating-widget');
+		if (wTpl && wTpl.content && wTarget) {{
+			wTarget.appendChild(wTpl.content.cloneNode(true));
+		}}
 	}}
 	function applyConsent(c) {{
 		if (!c) return;
+		window.__dpConsentState = {{ analytics: !!c.analytics, marketing: !!c.marketing }};
+		if (typeof window.gtag === 'function') {{
+			window.gtag('consent', 'update', {{
+				ad_storage: c.marketing ? 'granted' : 'denied',
+				ad_user_data: c.marketing ? 'granted' : 'denied',
+				ad_personalization: c.marketing ? 'granted' : 'denied',
+				analytics_storage: c.analytics ? 'granted' : 'denied'
+			}});
+		}}
+		if (typeof window.fbq === 'function') {{
+			window.fbq('consent', c.marketing ? 'grant' : 'revoke');
+		}}
 		if (c.analytics) activateCategory('analytics');
 		if (c.marketing) activateCategory('marketing');
 		try {{ window.dispatchEvent(new CustomEvent('daypress:consent', {{ detail: c }})); }} catch(e) {{}}
@@ -606,6 +1243,26 @@ pub fn render_base_layout(
     current_post: Option<&DaypressPostResponse>,
     partials: Option<&ResolvedThemePartials>,
 ) -> String {
+    render_base_layout_with_lang(
+        title,
+        settings,
+        content,
+        current_user,
+        current_post,
+        partials,
+        None,
+    )
+}
+
+pub fn render_base_layout_with_lang(
+    title: &str,
+    settings: &DaypressSettingsResponse,
+    content: &str,
+    current_user: Option<&AuthUser>,
+    current_post: Option<&DaypressPostResponse>,
+    partials: Option<&ResolvedThemePartials>,
+    route_lang_override: Option<&str>,
+) -> String {
     let site_name = site_chrome::site_name(settings);
     let site_desc = site_chrome::site_description(settings);
 
@@ -768,9 +1425,13 @@ pub fn render_base_layout(
     };
     let cookie_consent_html = render_cookie_consent_banner(settings);
     let cmdk_search_html = render_cmdk_search_modal();
-    let html_lang = current_post
+    let (tracking_head_html, tracking_body_noscript) = render_tracking_and_consent_head(settings);
+    let attribution_hooks_head_html = render_attribution_and_hooks_head(settings);
+    let global_floating_widget_html = render_global_floating_widget(settings);
+    let raw_lang = current_post
         .map(|p| p.lang_code.trim())
         .filter(|s| !s.is_empty())
+        .or_else(|| route_lang_override.map(str::trim).filter(|s| !s.is_empty()))
         .or_else(|| {
             let s = settings.language.trim();
             if s.is_empty() {
@@ -779,8 +1440,8 @@ pub fn render_base_layout(
                 Some(s)
             }
         })
-        .unwrap_or("en")
-        .replace('_', "-");
+        .unwrap_or("en");
+    let html_lang = crate::i18n::canonical_bcp47_lang(raw_lang);
     let lang_lower = html_lang.to_ascii_lowercase();
     let html_dir = if lang_lower.starts_with("ar")
         || lang_lower.starts_with("he")
@@ -804,7 +1465,7 @@ pub fn render_base_layout(
 	{robots_meta}
 	{canonical_tag}
 	{feed_links}
-	<meta name="generator" content="Daypress Rust CMS" />
+	<meta name="generator" content="Daypress Rust CMS" />{tracking_head_html}{attribution_hooks_head_html}
 
 	<!-- Native SEO: OpenGraph & Twitter Cards -->
 	<meta property="og:title" content="{page_title}" />
@@ -1016,6 +1677,7 @@ pub fn render_base_layout(
 	</style>{daystudio_kit_css_block}{custom_css_block}{theme_header_css}{theme_footer_css}{theme_popups_css}{theme_head_assets}
 </head>
 <body class="{full_body_class}">
+	{tracking_body_noscript}
 	{admin_bar_html}
 
 	<!-- Global Site Header (100% Database-Driven) -->
@@ -1031,6 +1693,7 @@ pub fn render_base_layout(
 
 	{daystudio_popups_html}
 	{theme_popups_html}
+	{global_floating_widget_html}
 	<div id="dp-lightbox-modal" class="dp-lightbox-modal" role="dialog" aria-modal="true">
 		<div class="dp-lightbox-backdrop" onclick="this.parentElement.classList.remove('active')"></div>
 		<button type="button" class="dp-lightbox-close" aria-label="Close" onclick="document.getElementById('dp-lightbox-modal').classList.remove('active')">&times;</button>
@@ -1066,6 +1729,10 @@ pub fn render_base_layout(
         site_footer_html = site_footer_html,
         daystudio_popups_html = settings.daystudio_popups_html,
         theme_popups_html = theme_popups_html,
+        global_floating_widget_html = global_floating_widget_html,
+        tracking_head_html = tracking_head_html,
+        attribution_hooks_head_html = attribution_hooks_head_html,
+        tracking_body_noscript = tracking_body_noscript,
         content = content,
         full_body_class = full_body_class,
         admin_bar_html = admin_bar_html,
@@ -1076,4 +1743,94 @@ pub fn render_base_layout(
     );
 
     sanitize_ssr_html(&doc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::PrivacySettings;
+
+    #[test]
+    fn test_consent_mode_v2_tracking_attribution_and_floating_widget() {
+        let settings = DaypressSettingsResponse {
+            privacy_settings: PrivacySettings {
+                cookie_banner_enabled: true,
+                gtm_id: "GTM-MQ3P922".to_string(),
+                ga4_id: "G-MDF2E0K401".to_string(),
+                google_ads_id: "AW-11124120638".to_string(),
+                google_ads_enhanced_conversions: true,
+                meta_pixel_id: "1417953532975544".to_string(),
+                hotjar_id: "1234567".to_string(),
+                adflow_tracker_enabled: true,
+                consent_mode: "consent_mode_default_denied".to_string(),
+                consent_wait_for_update_ms: 650,
+                track_tel_clicks: true,
+                tel_conversion_label: "AW-11124120638/tel".to_string(),
+                global_floating_widget_html: r#"<div id="booking-widget">Book Tour</div>"#
+                    .to_string(),
+                global_floating_widget_consent: "necessary".to_string(),
+                hash_query_route_rules:
+                    r##"[{"hash_prefix":"#bus-winterweekend","action":"open_modal","target":"#booking-widget"}]"##
+                        .to_string(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let html = render_base_layout("Home", &settings, "<p>Body</p>", None, None, None);
+        assert!(html.contains("gtag('consent', 'default'"));
+        assert!(html.contains("wait_for_update: 650"));
+        assert!(html.contains("GTM-MQ3P922"));
+        assert!(html.contains("https://www.googletagmanager.com/ns.html?id=GTM-MQ3P922"));
+        assert!(html.contains("allow_enhanced_conversions:true"));
+        assert!(html.contains("fbq('consent',"));
+        assert!(html.contains("fbq('init', '1417953532975544')"));
+        assert!(html.contains("go.adpagina.nl/tracker.js"));
+        assert!(html.contains("window.dpAttribution"));
+        assert!(html.contains("_gcl_aw"));
+        assert!(html.contains("dp_attribution_ft"));
+        assert!(html.contains("gtag('consent', 'update'"));
+        assert!(html.contains("fbq('consent', c.marketing ? 'grant' : 'revoke')"));
+        assert!(html.contains("tel_click"));
+        assert!(html.contains(r#"<div id="booking-widget">Book Tour</div>"#));
+        assert!(html.contains("dp-hash-query-router"));
+    }
+
+    #[test]
+    fn test_custom_fonts_injected_before_daystudio_kit_css() {
+        let settings = DaypressSettingsResponse {
+            daystudio_kit_css: ":root { --dp-test: 1; }".to_string(),
+            ..Default::default()
+        };
+        let html = render_base_layout("Home", &settings, "<p>Hi</p>", None, None, None);
+        let fonts = vec![
+            CustomFontFace {
+                family: "Cormorant Garamond".to_string(),
+                weight: "500".to_string(),
+                style: "normal".to_string(),
+                url: "/wp-content/uploads/fonts/cormorant.woff2".to_string(),
+                format: "woff2".to_string(),
+            },
+            CustomFontFace {
+                family: "Evil".to_string(),
+                weight: "400".to_string(),
+                style: "normal".to_string(),
+                url: "javascript:alert(1)".to_string(),
+                format: "woff2".to_string(),
+            },
+        ];
+        let out = inject_custom_fonts_into_head(html, &fonts);
+        let font_pos = out
+            .find(r#"<style id="daypress-custom-fonts">"#)
+            .expect("custom fonts style");
+        let kit_pos = out
+            .find(r#"<style id="daystudio-kit-css">"#)
+            .expect("kit css style");
+        assert!(
+            font_pos < kit_pos,
+            "Custom fonts must precede daystudio-kit-css"
+        );
+        assert!(out.contains("Cormorant Garamond"));
+        assert!(!out.contains("javascript:alert"));
+    }
 }

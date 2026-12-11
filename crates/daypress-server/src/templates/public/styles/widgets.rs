@@ -450,4 +450,59 @@ pub const CSS_WIDGETS: &str = r#"
         box-shadow: none;
     }
 }
+
+/* FormStudio v1.2 Range Sliders, Dual Range, Prefix Addons & Validation */
+.dp-slider-wrap { display: flex; flex-direction: column; gap: 8px; }
+.dp-slider-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.dp-range-readout {
+    font-family: var(--font-mono, monospace);
+    font-size: 13px;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 4px;
+    background: rgba(37, 99, 235, 0.12);
+    color: var(--accent, #2563eb);
+}
+.dp-slider {
+    width: 100%;
+    accent-color: var(--accent, #2563eb);
+    cursor: pointer;
+}
+.dp-dual-range {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    align-items: center;
+}
+.dp-input-addon-wrap {
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+}
+.dp-prefix-addon {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 12px;
+    font-family: var(--font-mono, monospace);
+    font-size: 13.5px;
+    font-weight: 600;
+    background: rgba(148, 163, 184, 0.14);
+    border: 1px solid var(--border, #334155);
+    border-right: none;
+    border-radius: 8px 0 0 8px;
+    color: var(--text-main, #f8fafc);
+    white-space: nowrap;
+}
+.dp-input-addon-wrap > input {
+    border-top-left-radius: 0 !important;
+    border-bottom-left-radius: 0 !important;
+    flex: 1 1 auto;
+}
+.dp-field-error {
+    margin-top: 5px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #ef4444;
+    display: none;
+}
 "#;

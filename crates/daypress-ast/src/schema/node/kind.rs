@@ -309,6 +309,19 @@ pub enum NodeKind {
         current_lang: String,
         links: Vec<LanguageSwitchLink>,
     },
+    ExternalEmbed {
+        embed_type: String,
+        src: String,
+        trigger_hash: Option<String>,
+        trigger_query: Option<String>,
+        consent_category: String,
+        lazy_load: bool,
+        decorate_attribution: bool,
+        event_bridge_json: String,
+        aspect_ratio: Option<String>,
+        height_px: Option<u32>,
+        fallback_html: String,
+    },
 
     // Fallbacks & Raw HTML
     SymbolInstance {

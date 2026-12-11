@@ -141,6 +141,7 @@ pub(crate) fn render_interactive(args: &RenderArgs) -> Option<String> {
             loop_slides,
         } => {
             let mut slides_html = String::new();
+            let mut dots_html = String::new();
             for (idx, slide) in slides.iter().enumerate() {
                 let avatar_html = slide
                     .avatar_url
@@ -159,13 +160,27 @@ pub(crate) fn render_interactive(args: &RenderArgs) -> Option<String> {
                     (_, Some(c)) if !c.is_empty() => c.to_string(),
                     _ => String::new(),
                 };
+                let active_cls = if idx == 0 { " active" } else { "" };
+                let slide_display = if idx == 0 {
+                    " style=\"display: block;\""
+                } else {
+                    " style=\"display: none;\""
+                };
                 slides_html.push_str(&format!(
-                    "<div class=\"dp-carousel-slide\" data-index=\"{}\">\n<blockquote class=\"dp-testimonial\">\n<p class=\"dp-testimonial-content\">\"{}\"</p>\n<div class=\"dp-testimonial-meta\">\n{}\n<div><cite class=\"dp-testimonial-name\">{}</cite><span class=\"dp-testimonial-job\">{}</span></div>\n</div>\n</blockquote>\n</div>\n",
+                    "<div class=\"dp-carousel-slide{}\" data-index=\"{}\"{}>\n<blockquote class=\"dp-testimonial\">\n<p class=\"dp-testimonial-content\">\"{}\"</p>\n<div class=\"dp-testimonial-meta\">\n{}\n<div><cite class=\"dp-testimonial-name\">{}</cite><span class=\"dp-testimonial-job\">{}</span></div>\n</div>\n</blockquote>\n</div>\n",
+                    active_cls,
                     idx,
+                    slide_display,
                     escape_attr(&slide.quote),
                     avatar_html,
                     escape_attr(&slide.author),
                     escape_attr(&job_str)
+                ));
+                dots_html.push_str(&format!(
+                    "<button type=\"button\" class=\"dp-carousel-dot{}\" data-slide=\"{}\" aria-label=\"Slide {}\"></button>",
+                    active_cls,
+                    idx,
+                    idx + 1
                 ));
             }
 
@@ -177,14 +192,25 @@ pub(crate) fn render_interactive(args: &RenderArgs) -> Option<String> {
                 ),
                 extra_cls,
             );
+            let id_js = serde_json::to_string(&node.id)
+                .unwrap_or_else(|_| "\"\"".to_string())
+                .replace('<', "\\u003c")
+                .replace('>', "\\u003e")
+                .replace('/', "\\/");
+            let carousel_js = format!(
+                "<script>(function(){{var root=document.getElementById({id_js});if(!root)return;var slides=root.querySelectorAll('.dp-carousel-slide');if(!slides.length)return;var dots=root.querySelectorAll('.dp-carousel-dot');var loop=root.getAttribute('data-loop')==='true';var auto=root.getAttribute('data-autoplay')==='true';var cur=0;function show(n){{if(loop){{cur=((n%slides.length)+slides.length)%slides.length;}}else{{cur=Math.max(0,Math.min(slides.length-1,n));}}slides.forEach(function(s,i){{var on=i===cur;s.classList.toggle('active',on);s.style.display=on?'block':'none';}});dots.forEach(function(d,i){{d.classList.toggle('active',i===cur);}});}}root.addEventListener('click',function(e){{var t=e.target;if(!t||!t.closest)return;if(t.closest('.dp-carousel-prev')){{show(cur-1);return;}}if(t.closest('.dp-carousel-next')){{show(cur+1);return;}}var dot=t.closest('.dp-carousel-dot');if(dot){{var idx=parseInt(dot.getAttribute('data-slide')||'0',10);if(!isNaN(idx))show(idx);}}}});if(auto&&slides.length>1){{var timer=setInterval(function(){{show(cur+1);}},5000);root.addEventListener('mouseenter',function(){{clearInterval(timer);}});root.addEventListener('mouseleave',function(){{clearInterval(timer);timer=setInterval(function(){{show(cur+1);}},5000);}});}}}})();</script>",
+                id_js = id_js
+            );
             Some(format!(
-                "<div id=\"{}\" class=\"{}\" data-autoplay=\"{}\" data-loop=\"{}\"{}>\n<div class=\"dp-carousel-track\">\n{}</div>\n<div class=\"dp-carousel-arrows\"><button type=\"button\" class=\"dp-carousel-prev\" aria-label=\"Previous\">&lsaquo;</button><button type=\"button\" class=\"dp-carousel-next\" aria-label=\"Next\">&rsaquo;</button></div>\n</div>",
+                "<div id=\"{}\" class=\"{}\" data-autoplay=\"{}\" data-loop=\"{}\"{}>\n<div class=\"dp-carousel-track\">\n{}</div>\n<div class=\"dp-carousel-arrows\"><button type=\"button\" class=\"dp-carousel-prev\" aria-label=\"Previous\">&lsaquo;</button><button type=\"button\" class=\"dp-carousel-next\" aria-label=\"Next\">&rsaquo;</button></div>\n<div class=\"dp-carousel-dots\">{}</div>\n{}\n</div>",
                 escape_attr(&node.id),
                 escape_attr(&cls),
                 autoplay,
                 loop_slides,
                 style_attr,
-                slides_html
+                slides_html,
+                dots_html,
+                carousel_js
             ))
         }
         NodeKind::Tabs { items } => {
@@ -242,5 +268,52 @@ pub(crate) fn render_interactive(args: &RenderArgs) -> Option<String> {
             escape_attr(&sanitize_media_url(url))
         )),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::schema::{DaypressNode, NodeKind, StyleProperties, TestimonialSlide};
+
+    #[test]
+    fn testimonial_carousel_renders_dots_arrows_and_inline_runtime() {
+        let node = DaypressNode {
+            id: "tc_1".to_string(),
+            kind: NodeKind::TestimonialCarousel {
+                slides: vec![
+                    TestimonialSlide {
+                        quote: "Fast and reliable.".to_string(),
+                        author: "Ada".to_string(),
+                        role: Some("CTO".to_string()),
+                        company: Some("Acme".to_string()),
+                        avatar_url: None,
+                        rating: None,
+                    },
+                    TestimonialSlide {
+                        quote: "Zero downtime.".to_string(),
+                        author: "Bob".to_string(),
+                        role: None,
+                        company: None,
+                        avatar_url: None,
+                        rating: None,
+                    },
+                ],
+                skin: Some("bubble".to_string()),
+                autoplay: true,
+                loop_slides: true,
+            },
+            styles: StyleProperties::default(),
+            children: vec![],
+        };
+
+        let html = crate::render_node_to_html(&node);
+        assert!(html.contains("dp-carousel-prev"), "{html}");
+        assert!(html.contains("dp-carousel-next"), "{html}");
+        assert!(html.contains("dp-carousel-dot active"), "{html}");
+        assert!(html.contains("data-slide=\"1\""), "{html}");
+        assert!(html.contains("data-autoplay=\"true\""), "{html}");
+        assert!(html.contains("setInterval"), "{html}");
+        assert!(html.contains("style=\"display: block;\""), "{html}");
+        assert!(html.contains("style=\"display: none;\""), "{html}");
     }
 }

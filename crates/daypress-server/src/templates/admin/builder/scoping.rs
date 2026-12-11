@@ -143,7 +143,10 @@ fn rewrite_root_compound(compound: &str, html_class: Option<&str>) -> Option<Str
         return Some(":scope.light".to_string());
     }
     if html_class
-        .map(|cls| c == format!("html.{}", cls.to_ascii_lowercase()))
+        .map(|cls| {
+            let pat = format!("html.{}", cls.to_ascii_lowercase());
+            c == pat || c == format!("{pat}:not(:has(.dp-design))")
+        })
         .unwrap_or(false)
     {
         return Some(":scope".to_string());

@@ -4,7 +4,10 @@
 //! blocks (`Section`, `Container`, `Grid`, `Flex`, `Column`, `Heading`, `Text`,
 //! `Button`, `Image`, `Icon`, `Divider`, `Spacer`) with zero `CustomHtml` fallbacks.
 
-use super::css_parser::{resolve_element, resolve_element_styles, ParsedStylesheet};
+use super::css_parser::{
+    has_scroll_reveal_class_token, is_scroll_reveal_transform, is_zero_opacity, resolve_element,
+    resolve_element_styles, ParsedStylesheet,
+};
 use super::dom_parser::{is_inline_tag, DomElement, DomNode};
 use super::forms::{
     control_markup, extract_form, field_markup, is_form_control_tag, is_input_button,
@@ -230,6 +233,7 @@ pub fn map_element(
     let resolved = resolve_element(ctx.sheet, el, ancestors);
     let (mut styles, mask, unmasked) = (resolved.styles, resolved.mask, resolved.unmasked);
     styles.data_attributes = data_attributes_of(el);
+    neutralize_dead_scroll_reveal(el, &mut styles);
     let tag = el.tag.as_str();
 
     // 0a. `<form>` -> native `Form` node posting to FormStudio (fields keep the design's markup).
@@ -597,6 +601,68 @@ fn data_attributes_of(el: &DomElement) -> Option<BTreeMap<String, String>> {
     (!attrs.is_empty()).then_some(attrs)
 }
 
+/// Neutralizes dead scroll-reveal initial-hide states (`opacity: 0` paired with
+/// `translate-y-*`, `reveal`, `gsap`, `aos`, etc.) because `<script>` animation triggers are
+/// dropped during HTML-to-AST transpilation.
+fn neutralize_dead_scroll_reveal(el: &DomElement, styles: &mut StyleProperties) {
+    let classes = el.classes();
+    let has_op0_class = classes.iter().any(|c| c.eq_ignore_ascii_case("opacity-0"));
+    let has_motion_class = classes.iter().any(|c| {
+        let lower = c.to_ascii_lowercase();
+        lower.starts_with("translate-y-")
+            || lower.starts_with("translate-x-")
+            || lower.starts_with("scale-")
+            || lower.starts_with("duration-")
+            || lower == "transition"
+            || lower.starts_with("transition-")
+            || has_scroll_reveal_class_token(&lower)
+    });
+    let has_reveal_class = classes.iter().any(|c| has_scroll_reveal_class_token(c));
+    let has_reveal_attr = el.attrs.keys().any(|k| {
+        let lower = k.to_ascii_lowercase();
+        lower.starts_with("data-aos")
+            || lower.starts_with("data-reveal")
+            || lower.starts_with("data-gsap")
+            || lower.starts_with("data-scroll")
+            || lower.starts_with("data-animate")
+    });
+    let has_inline_reveal = styles.opacity.as_deref().is_some_and(is_zero_opacity)
+        && styles
+            .transform
+            .as_deref()
+            .is_some_and(is_scroll_reveal_transform)
+        && styles.transition.is_some()
+        && styles.hover.is_none();
+
+    if has_reveal_class
+        || has_reveal_attr
+        || (has_op0_class && has_motion_class)
+        || has_inline_reveal
+    {
+        if styles.opacity.as_deref().is_some_and(is_zero_opacity) {
+            styles.opacity = None;
+        }
+        if styles
+            .transform
+            .as_deref()
+            .is_some_and(is_scroll_reveal_transform)
+        {
+            styles.transform = None;
+        }
+        if has_op0_class {
+            if let Some(cls) = styles.css_classes.take() {
+                let kept: Vec<&str> = cls
+                    .split_whitespace()
+                    .filter(|c| !c.eq_ignore_ascii_case("opacity-0"))
+                    .collect();
+                if !kept.is_empty() {
+                    styles.css_classes = Some(kept.join(" "));
+                }
+            }
+        }
+    }
+}
+
 fn add_class(styles: &mut StyleProperties, class: &str) {
     let classes = styles.css_classes.take().unwrap_or_default();
     let has_class = classes.split_whitespace().any(|c| c == class);
@@ -821,4 +887,62 @@ fn parse_leading_u32(val: &str) -> Option<u32> {
         .take_while(|c| c.is_ascii_digit())
         .collect();
     digits.parse::<u32>().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::html_transpiler::{transpile_html_document, HtmlDesignImportOptions};
+
+    #[test]
+    fn scroll_reveal_opacity_zero_is_neutralized_while_preserving_hover() {
+        let html = r#"<!doctype html>
+<html>
+<head>
+<style>
+  .reveal { opacity: 0; transform: translateY(24px); transition: opacity 0.6s, transform 0.6s; }
+  .reveal.is-visible { opacity: 1; transform: none; }
+  [data-aos="fade-up"] { opacity: 0; transform: translateY(20px); }
+  .hover-tip { opacity: 0; transition: opacity 0.2s; }
+  .card:hover .hover-tip { opacity: 1; }
+</style>
+<script>
+  document.querySelectorAll('.reveal').forEach(el => el.classList.add('is-visible'));
+</script>
+</head>
+<body>
+  <section id="sec_reveal" class="reveal"><h2>Visible Section</h2></section>
+  <section id="sec_tw" class="opacity-0 translate-y-8 transition-all"><h2>Tailwind Section</h2></section>
+  <section id="sec_aos" data-aos="fade-up"><h2>AOS Section</h2></section>
+  <section id="sec_inline" style="opacity: 0; transform: translateY(16px); transition: opacity 0.4s;"><h2>Inline Reveal</h2></section>
+  <div class="card"><span class="hover-tip">Tooltip</span></div>
+</body>
+</html>"#;
+
+        let res = transpile_html_document(html, &HtmlDesignImportOptions::default());
+        let body_html = crate::render::render_layout_fragment_to_html(&res.layout, false, false);
+        let kit_css = res
+            .kit
+            .as_ref()
+            .and_then(|k| k.custom_css.as_deref())
+            .unwrap_or("");
+
+        // None of the reveal sections may carry inline opacity: 0 or opacity-0 class.
+        assert!(!body_html.contains("opacity: 0"), "{body_html}");
+        assert!(!body_html.contains("opacity-0"), "{body_html}");
+        assert!(
+            !res.layout
+                .root
+                .children
+                .iter()
+                .any(|n| n.styles.opacity.as_deref() == Some("0")),
+            "Reveal sections must not have opacity: 0: {:?}",
+            res.layout.root.children
+        );
+
+        // Progressive visibility fallback is emitted in custom_css
+        assert!(kit_css.contains("opacity: 1 !important;"), "{kit_css}");
+        // Non-reveal hover tooltip keeps its opacity: 0 rule
+        assert!(kit_css.contains(".hover-tip { opacity: 0; }"), "{kit_css}");
+        assert!(body_html.contains("hover-tip"), "{body_html}");
+    }
 }

@@ -11,6 +11,294 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchedRedirect {
+    pub id: i64,
+    pub target_url: String,
+    pub status_code: u16,
+    pub action_type: String,
+    pub preserve_query: bool,
+    pub has_query_match: bool,
+}
+
+fn decode_query_component(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' => {
+                if let Some(b) = bytes
+                    .get(i + 1..i + 3)
+                    .and_then(|pair| std::str::from_utf8(pair).ok())
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                {
+                    out.push(b);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn encode_query_component(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            b' ' => out.push('+'),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+fn parse_raw_query_pairs(raw_query: &str) -> Vec<(String, String)> {
+    let q = raw_query.trim().trim_start_matches('?');
+    if q.is_empty() {
+        return Vec::new();
+    }
+    let mut pairs = Vec::new();
+    for part in q.split('&') {
+        if part.is_empty() {
+            continue;
+        }
+        let (k, v) = match part.split_once('=') {
+            Some((k_raw, v_raw)) => (decode_query_component(k_raw), decode_query_component(v_raw)),
+            None => (decode_query_component(part), String::new()),
+        };
+        if !k.is_empty() {
+            pairs.push((k, v));
+        }
+    }
+    pairs
+}
+
+fn evaluate_query_match(
+    spec: &str,
+    req_pairs: &[(String, String)],
+) -> Option<(usize, Vec<String>)> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return Some((0, Vec::new()));
+    }
+    let mut conditions: Vec<(String, Option<String>)> = Vec::new();
+    if trimmed.starts_with('{') {
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(trimmed)
+        else {
+            return None;
+        };
+        if map.is_empty() {
+            return Some((0, Vec::new()));
+        }
+        for (k, v) in map {
+            let val_opt = match v {
+                serde_json::Value::Null => None,
+                serde_json::Value::String(s) if s == "*" => None,
+                serde_json::Value::String(s) => Some(s),
+                serde_json::Value::Number(n) => Some(n.to_string()),
+                serde_json::Value::Bool(b) => Some(if b { "true" } else { "false" }.to_string()),
+                _ => return None,
+            };
+            conditions.push((k, val_opt));
+        }
+    } else {
+        for part in trimmed.split(['&', ',']) {
+            let p = part.trim();
+            if p.is_empty() {
+                continue;
+            }
+            if let Some((k, v)) = p.split_once('=') {
+                let key = decode_query_component(k.trim());
+                let val = decode_query_component(v.trim());
+                if !key.is_empty() {
+                    if val == "*" {
+                        conditions.push((key, None));
+                    } else {
+                        conditions.push((key, Some(val)));
+                    }
+                }
+            } else {
+                let key = decode_query_component(p);
+                if !key.is_empty() {
+                    conditions.push((key, None));
+                }
+            }
+        }
+    }
+
+    if conditions.is_empty() {
+        return Some((0, Vec::new()));
+    }
+
+    let mut matched_keys = Vec::with_capacity(conditions.len());
+    for (cond_k, cond_v) in &conditions {
+        let found = req_pairs.iter().any(|(rk, rv)| {
+            if rk != cond_k {
+                return false;
+            }
+            match cond_v {
+                Some(expected) => rv == expected,
+                None => true,
+            }
+        });
+        if !found {
+            return None;
+        }
+        matched_keys.push(cond_k.clone());
+    }
+    Some((conditions.len(), matched_keys))
+}
+
+pub(crate) fn is_safe_redirect_target(target: &str) -> bool {
+    let t = target.trim();
+    if t.is_empty() {
+        return false;
+    }
+    if t.chars().any(|c| c.is_control() || c == '\\') {
+        return false;
+    }
+    if t.starts_with("//") || t.starts_with("/\\") {
+        return false;
+    }
+    let low = t.to_ascii_lowercase();
+    if low.starts_with("javascript:") || low.starts_with("data:") || low.starts_with("vbscript:") {
+        return false;
+    }
+    if t.starts_with('/') || t.starts_with('?') || t.starts_with('#') {
+        return true;
+    }
+    if let Some(rest) = low
+        .strip_prefix("https://")
+        .or_else(|| low.strip_prefix("http://"))
+    {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        return !authority.is_empty() && !authority.chars().any(|c| c.is_whitespace());
+    }
+    false
+}
+
+fn is_safe_redirect_capture(capture: &str) -> bool {
+    if capture.chars().any(|c| c.is_control() || c == '\\') {
+        return false;
+    }
+    if capture.contains("://") {
+        return false;
+    }
+    let low = capture.to_ascii_lowercase();
+    !(low.contains("javascript:") || low.contains("data:") || low.contains("vbscript:"))
+}
+
+fn finalize_expanded_redirect_target(raw_template: &str, expanded: &str) -> Option<String> {
+    let tpl = raw_template.trim();
+    let mut out = expanded.trim().to_string();
+    if tpl.starts_with('/') && !tpl.starts_with("//") {
+        if out.starts_with("//") {
+            out = format!("/{}", out.trim_start_matches('/'));
+        }
+        if !out.starts_with('/') || out.starts_with("//") || out.starts_with("/\\") {
+            return None;
+        }
+    }
+    if is_safe_redirect_target(&out) {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+fn expand_regex_captures(template: &str, caps: &regex::Captures) -> Option<String> {
+    let mut out = String::with_capacity(template.len());
+    let bytes = template.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+            let idx = (bytes[i + 1] - b'0') as usize;
+            if let Some(m) = caps.get(idx) {
+                let val = m.as_str();
+                if !is_safe_redirect_capture(val) {
+                    return None;
+                }
+                if out.ends_with('/') && val.starts_with('/') {
+                    out.push_str(val.trim_start_matches('/'));
+                } else {
+                    out.push_str(val);
+                }
+            }
+            i += 2;
+        } else {
+            let ch = template[i..].chars().next().unwrap_or('\0');
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    finalize_expanded_redirect_target(template, &out)
+}
+
+fn append_unmatched_query_params(
+    target_url: &str,
+    req_pairs: &[(String, String)],
+    consumed_keys: &[String],
+) -> String {
+    if req_pairs.is_empty() {
+        return target_url.to_string();
+    }
+    let (base_and_q, frag) = match target_url.split_once('#') {
+        Some((b, f)) => (b, Some(f)),
+        None => (target_url, None),
+    };
+    let existing_keys: Vec<String> = base_and_q
+        .split_once('?')
+        .map(|(_, q)| {
+            parse_raw_query_pairs(q)
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let extra: Vec<String> = req_pairs
+        .iter()
+        .filter(|(k, _)| !consumed_keys.contains(k) && !existing_keys.contains(k))
+        .map(|(k, v)| {
+            if v.is_empty() {
+                encode_query_component(k)
+            } else {
+                format!(
+                    "{}={}",
+                    encode_query_component(k),
+                    encode_query_component(v)
+                )
+            }
+        })
+        .collect();
+
+    if extra.is_empty() {
+        return target_url.to_string();
+    }
+    let sep = if base_and_q.contains('?') { '&' } else { '?' };
+    let mut out = format!("{base_and_q}{sep}{}", extra.join("&"));
+    if let Some(f) = frag {
+        out.push('#');
+        out.push_str(f);
+    }
+    out
+}
+
 impl Database {
     // =========================================================================
     // NATIVE SUBSYSTEMS: DECLARATIVE FORMS & WEBHOOKS
@@ -443,7 +731,10 @@ impl Database {
     pub fn list_redirects(&self) -> Result<Vec<RedirectRule>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, source_path, target_url, status_code, hits, is_active, created_at FROM daypress_redirects ORDER BY id DESC",
+            "SELECT id, source_path, target_url, status_code, hits, is_active, created_at,
+                    COALESCE(match_type, 'exact'), COALESCE(query_match, ''),
+                    COALESCE(preserve_query, 1), COALESCE(action_type, 'redirect')
+             FROM daypress_redirects ORDER BY id DESC",
         )?;
         let rows = stmt.query_map([], |r| {
             Ok(RedirectRule {
@@ -454,6 +745,10 @@ impl Database {
                 hits: r.get(4)?,
                 active: r.get::<_, i64>(5)? != 0,
                 created_at: r.get(6)?,
+                match_type: r.get(7)?,
+                query_match: r.get(8)?,
+                preserve_query: r.get::<_, i64>(9).unwrap_or(1) != 0,
+                action_type: r.get(10)?,
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
@@ -462,30 +757,68 @@ impl Database {
     pub fn create_redirect(&self, req: &CreateRedirectRequest) -> Result<RedirectRule> {
         let conn = self.conn.lock().unwrap();
         let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let match_type = match req.match_type.trim().to_ascii_lowercase().as_str() {
+            "prefix" => "prefix".to_string(),
+            "regex" => "regex".to_string(),
+            _ => "exact".to_string(),
+        };
+        let action_type = match req.action_type.trim().to_ascii_lowercase().as_str() {
+            "rewrite_200" | "rewrite" | "alias_200" => "rewrite_200".to_string(),
+            _ => "redirect".to_string(),
+        };
         let mut src = req.source_path.trim().to_string();
-        if !src.starts_with('/') {
+        if match_type != "regex" && !src.starts_with('/') {
             src = format!("/{src}");
         }
         let dst = req.target_url.trim().to_string();
+        if !is_safe_redirect_target(&dst) {
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                0,
+                rusqlite::types::Type::Text,
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "Unsafe redirect target_url rejected",
+                )
+                .into(),
+            ));
+        }
         let code = if req.status_code == 302 || req.status_code == 307 || req.status_code == 308 {
             req.status_code
         } else {
             301
         };
+        let query_match = req.query_match.trim().to_string();
+        let preserve_query_int: i64 = if req.preserve_query { 1 } else { 0 };
 
         conn.execute(
-            r#"INSERT INTO daypress_redirects (source_path, target_url, status_code, hits, is_active, created_at)
-               VALUES (?1, ?2, ?3, 0, 1, ?4)
-               ON CONFLICT(source_path) DO UPDATE SET
+            r#"INSERT INTO daypress_redirects
+                   (source_path, target_url, status_code, hits, is_active, created_at, match_type, query_match, preserve_query, action_type)
+               VALUES (?1, ?2, ?3, 0, 1, ?4, ?5, ?6, ?7, ?8)
+               ON CONFLICT(source_path, match_type, query_match) DO UPDATE SET
                    target_url = excluded.target_url,
                    status_code = excluded.status_code,
+                   preserve_query = excluded.preserve_query,
+                   action_type = excluded.action_type,
                    is_active = 1"#,
-            params![src, dst, code, now],
+            params![
+                src,
+                dst,
+                code,
+                now,
+                match_type,
+                query_match,
+                preserve_query_int,
+                action_type
+            ],
         )?;
 
         let rule = conn.query_row(
-            "SELECT id, source_path, target_url, status_code, hits, is_active, created_at FROM daypress_redirects WHERE source_path = ?1",
-            params![src],
+            "SELECT id, source_path, target_url, status_code, hits, is_active, created_at,
+                    COALESCE(match_type, 'exact'), COALESCE(query_match, ''),
+                    COALESCE(preserve_query, 1), COALESCE(action_type, 'redirect')
+             FROM daypress_redirects
+             WHERE source_path = ?1 AND match_type = ?2 AND query_match = ?3",
+            params![src, match_type, query_match],
             |r| {
                 Ok(RedirectRule {
                     id: r.get(0)?,
@@ -495,6 +828,10 @@ impl Database {
                     hits: r.get(4)?,
                     active: r.get::<_, i64>(5)? != 0,
                     created_at: r.get(6)?,
+                    match_type: r.get(7)?,
+                    query_match: r.get(8)?,
+                    preserve_query: r.get::<_, i64>(9).unwrap_or(1) != 0,
+                    action_type: r.get(10)?,
                 })
             },
         )?;
@@ -507,9 +844,14 @@ impl Database {
         Ok(rows > 0)
     }
 
-    /// Checks if an incoming request path matches an active redirect rule (with or without trailing slash).
+    /// Evaluates active `daypress_redirects` rules (`exact` > `prefix` > `regex`, with
+    /// `query_match` rules outranking bare rules) against `request_path` and `raw_query`.
     /// Increments the hit counter when matched.
-    pub fn match_redirect_and_increment(&self, request_path: &str) -> Option<(String, u16)> {
+    pub fn match_redirect_and_increment_with_query(
+        &self,
+        request_path: &str,
+        raw_query: &str,
+    ) -> Option<MatchedRedirect> {
         let conn = self.conn.lock().ok()?;
         let normalized = if request_path.starts_with('/') {
             request_path.to_string()
@@ -528,23 +870,244 @@ impl Database {
             without_slash
         };
 
-        let found: Option<(i64, String, u16)> = conn
-            .query_row(
-                "SELECT id, target_url, status_code FROM daypress_redirects WHERE is_active = 1 AND (source_path = ?1 OR source_path = ?2 OR source_path = ?3) LIMIT 1",
-                params![normalized, with_slash, without_slash],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, u16>(2).unwrap_or(301))),
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT id, source_path, target_url, status_code,
+                        COALESCE(match_type, 'exact'), COALESCE(query_match, ''),
+                        COALESCE(preserve_query, 1), COALESCE(action_type, 'redirect')
+                 FROM daypress_redirects
+                 WHERE is_active = 1
+                 ORDER BY id ASC",
             )
-            .ok();
+            .ok()?;
 
-        if let Some((id, target, code)) = found {
+        let rules: Vec<(i64, String, String, u16, String, String, bool, String)> = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get::<_, u16>(3).unwrap_or(301),
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get::<_, i64>(6).unwrap_or(1) != 0,
+                    r.get(7)?,
+                ))
+            })
+            .ok()?
+            .filter_map(|r| r.ok())
+            .collect();
+
+        if rules.is_empty() {
+            return None;
+        }
+
+        let req_pairs = parse_raw_query_pairs(raw_query);
+
+        #[allow(clippy::type_complexity)]
+        let mut best: Option<((u8, u8, usize, usize, i64), MatchedRedirect)> = None;
+
+        for (
+            id,
+            src_path,
+            target_url,
+            status_code,
+            match_type,
+            query_match,
+            preserve_query,
+            action_type,
+        ) in rules
+        {
+            let Some((q_cond_count, consumed_keys)) =
+                evaluate_query_match(&query_match, &req_pairs)
+            else {
+                continue;
+            };
+            let has_query_match = q_cond_count > 0;
+
+            let (type_rank, resolved_target) = match match_type.trim().to_ascii_lowercase().as_str()
+            {
+                "prefix" => {
+                    let src_trim = src_path.trim();
+                    if src_trim.is_empty() {
+                        continue;
+                    }
+                    let rest_opt = if let Some(r) = normalized.strip_prefix(src_trim) {
+                        Some(r)
+                    } else if let Some(r) = with_slash.strip_prefix(src_trim) {
+                        Some(r)
+                    } else if !src_trim.ends_with('/') {
+                        let with_s = format!("{src_trim}/");
+                        with_slash.strip_prefix(&with_s)
+                    } else {
+                        None
+                    };
+                    let Some(rest_raw) = rest_opt else {
+                        continue;
+                    };
+                    let rest_clean = rest_raw.trim_start_matches('/');
+                    if !is_safe_redirect_capture(rest_clean) {
+                        continue;
+                    }
+                    let expanded = if target_url.contains("$rest") {
+                        let rep = target_url.replace("$rest", rest_clean);
+                        if rest_clean.is_empty() && rep.contains("//") && !rep.contains("://") {
+                            rep.replace("//", "/")
+                        } else {
+                            rep
+                        }
+                    } else {
+                        target_url.clone()
+                    };
+                    let Some(safe_target) =
+                        finalize_expanded_redirect_target(&target_url, &expanded)
+                    else {
+                        continue;
+                    };
+                    (2_u8, safe_target)
+                }
+                "regex" => {
+                    let pat = src_path.trim();
+                    if pat.is_empty() || pat.len() > 256 {
+                        continue;
+                    }
+                    let Ok(re) = regex::Regex::new(pat) else {
+                        continue;
+                    };
+                    let Some(caps) = re
+                        .captures(&normalized)
+                        .or_else(|| re.captures(without_slash))
+                    else {
+                        continue;
+                    };
+                    let Some(safe_target) = expand_regex_captures(&target_url, &caps) else {
+                        continue;
+                    };
+                    (1_u8, safe_target)
+                }
+                _ => {
+                    let s = src_path.trim();
+                    if s != normalized && s != with_slash && s != without_slash {
+                        continue;
+                    }
+                    if !is_safe_redirect_target(&target_url) {
+                        continue;
+                    }
+                    (3_u8, target_url.clone())
+                }
+            };
+
+            let final_target = if preserve_query {
+                append_unmatched_query_params(&resolved_target, &req_pairs, &consumed_keys)
+            } else {
+                resolved_target
+            };
+            if !is_safe_redirect_target(&final_target) {
+                continue;
+            }
+
+            let norm_action = if action_type.trim().eq_ignore_ascii_case("rewrite_200") {
+                "rewrite_200".to_string()
+            } else {
+                "redirect".to_string()
+            };
+
+            let score = (
+                if has_query_match { 1_u8 } else { 0_u8 },
+                type_rank,
+                q_cond_count,
+                src_path.len(),
+                -id,
+            );
+            let candidate = MatchedRedirect {
+                id,
+                target_url: final_target,
+                status_code,
+                action_type: norm_action,
+                preserve_query,
+                has_query_match,
+            };
+
+            let replace = match &best {
+                None => true,
+                Some((best_score, _)) => score > *best_score,
+            };
+            if replace {
+                best = Some((score, candidate));
+            }
+        }
+
+        if let Some((_, matched)) = best {
             let _ = conn.execute(
                 "UPDATE daypress_redirects SET hits = hits + 1 WHERE id = ?1",
-                params![id],
+                params![matched.id],
             );
-            Some((target, code))
+            Some(matched)
         } else {
             None
         }
+    }
+
+    /// Checks if an incoming request path matches an active redirect rule (with or without trailing slash).
+    /// Increments the hit counter when matched.
+    pub fn match_redirect_and_increment(&self, request_path: &str) -> Option<(String, u16)> {
+        self.match_redirect_and_increment_with_query(request_path, "")
+            .map(|m| (m.target_url, m.status_code))
+    }
+
+    /// Checks whether thank-you `dp_lead` token gating is enabled for a given post/page
+    /// via `_dp_thankyou_guard` post meta OR a matching FormStudio `thankyou_guard_enabled` target path.
+    pub fn is_thankyou_guard_enabled_for_post(
+        &self,
+        post: &DaypressPostResponse,
+        request_path: &str,
+    ) -> bool {
+        if let Some(meta_val) = post
+            .meta
+            .as_object()
+            .and_then(|m| m.get("_dp_thankyou_guard"))
+        {
+            let is_enabled = match meta_val {
+                serde_json::Value::Bool(b) => *b,
+                serde_json::Value::Number(n) => n.as_i64().unwrap_or(0) != 0,
+                serde_json::Value::String(s) => {
+                    matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes")
+                }
+                _ => false,
+            };
+            if is_enabled {
+                return true;
+            }
+        }
+
+        let norm_req = request_path
+            .split(['?', '#'])
+            .next()
+            .unwrap_or(request_path)
+            .trim()
+            .trim_end_matches('/');
+        let post_slug_path = format!("/{}", post.slug.trim_matches('/'));
+        if let Ok(forms) = self.list_forms() {
+            for (f, _) in forms {
+                if let Ok(fs) = serde_json::from_str::<FormSettings>(&f.settings_json) {
+                    if fs.thankyou_guard_enabled && !fs.redirect_url.trim().is_empty() {
+                        let target_path = fs
+                            .redirect_url
+                            .trim()
+                            .split(['?', '#'])
+                            .next()
+                            .unwrap_or("")
+                            .trim_end_matches('/');
+                        if !target_path.is_empty()
+                            && (target_path == norm_req || target_path == post_slug_path)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        false
     }
 
     pub fn record_404_hit(&self, request_path: &str, referrer: &str, user_agent: &str) {
@@ -1213,5 +1776,220 @@ impl Database {
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_redirects_exact_prefix_regex_query_match_and_upsert() {
+        let db = Database::new_in_memory().expect("in-memory db");
+
+        // 1. Multiple query-matched rules on the same source_path ("/") do not collide
+        let r1 = db
+            .create_redirect(&CreateRedirectRequest {
+                source_path: "/".to_string(),
+                target_url: "/onderzoek/".to_string(),
+                status_code: 301,
+                match_type: "exact".to_string(),
+                query_match: "thema=onderzoek".to_string(),
+                preserve_query: true,
+                action_type: "rewrite_200".to_string(),
+            })
+            .expect("create r1");
+        let r2 = db
+            .create_redirect(&CreateRedirectRequest {
+                source_path: "/".to_string(),
+                target_url: "/advies/".to_string(),
+                status_code: 301,
+                match_type: "exact".to_string(),
+                query_match: "thema=advies".to_string(),
+                preserve_query: true,
+                action_type: "redirect".to_string(),
+            })
+            .expect("create r2");
+        assert_ne!(r1.id, r2.id);
+
+        // Bare rule on "/" is outranked by query-matched rules when query matches
+        let _bare = db
+            .create_redirect(&CreateRedirectRequest {
+                source_path: "/".to_string(),
+                target_url: "/fallback/".to_string(),
+                status_code: 302,
+                match_type: "exact".to_string(),
+                query_match: String::new(),
+                preserve_query: true,
+                action_type: "redirect".to_string(),
+            })
+            .expect("create bare");
+
+        let m1 = db
+            .match_redirect_and_increment_with_query("/", "thema=onderzoek&utm_source=google")
+            .expect("match r1");
+        assert_eq!(m1.action_type, "rewrite_200");
+        assert_eq!(m1.target_url, "/onderzoek/?utm_source=google");
+
+        let m2 = db
+            .match_redirect_and_increment_with_query("/", "thema=advies")
+            .expect("match r2");
+        assert_eq!(m2.action_type, "redirect");
+        assert_eq!(m2.target_url, "/advies/");
+
+        // 2. Prefix ($rest) and Regex ($1/$2) rules + invalid regex resilience
+        db.create_redirect(&CreateRedirectRequest {
+            source_path: "/old-blog/".to_string(),
+            target_url: "/artikelen/$rest".to_string(),
+            status_code: 301,
+            match_type: "prefix".to_string(),
+            query_match: String::new(),
+            preserve_query: true,
+            action_type: "redirect".to_string(),
+        })
+        .expect("prefix rule");
+
+        let mp = db
+            .match_redirect_and_increment_with_query("/old-blog/2025/hello/", "ref=nl")
+            .expect("prefix match");
+        assert_eq!(mp.target_url, "/artikelen/2025/hello/?ref=nl");
+
+        db.create_redirect(&CreateRedirectRequest {
+            source_path: r"^/product/([a-z0-9-]+)/([0-9]+)/?$".to_string(),
+            target_url: "/shop/$1?sku=$2".to_string(),
+            status_code: 308,
+            match_type: "regex".to_string(),
+            query_match: String::new(),
+            preserve_query: true,
+            action_type: "redirect".to_string(),
+        })
+        .expect("regex rule");
+
+        let mr = db
+            .match_redirect_and_increment_with_query("/product/whisky-cask/42/", "cur=eur")
+            .expect("regex match");
+        assert_eq!(mr.status_code, 308);
+        assert_eq!(mr.target_url, "/shop/whisky-cask?sku=42&cur=eur");
+
+        // Invalid regex >256 or broken syntax must not panic
+        db.create_redirect(&CreateRedirectRequest {
+            source_path: "[unclosed".to_string(),
+            target_url: "/nope".to_string(),
+            status_code: 301,
+            match_type: "regex".to_string(),
+            ..Default::default()
+        })
+        .expect("invalid regex stored safely");
+        assert!(db
+            .match_redirect_and_increment_with_query("/unmatched-path/", "")
+            .is_none());
+    }
+
+    #[test]
+    fn test_redirect_blocks_open_redirect_and_unsafe_targets() {
+        let db = Database::new_in_memory().expect("in-memory db");
+
+        // Unsafe static targets rejected in create_redirect
+        for bad in [
+            "//evil.com/phish",
+            r"/\evil.com",
+            r"\evil.com",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:msgbox(1)",
+            "/ok\r\nLocation: https://evil.com",
+            "$1",
+        ] {
+            assert!(
+                db.create_redirect(&CreateRedirectRequest {
+                    source_path: "/bad-static/".to_string(),
+                    target_url: bad.to_string(),
+                    status_code: 301,
+                    ..Default::default()
+                })
+                .is_err(),
+                "expected create_redirect to reject unsafe target {bad:?}"
+            );
+        }
+
+        // Regex rule `^/legacy/(.*)$ -> /$1` must never redirect off-site
+        db.create_redirect(&CreateRedirectRequest {
+            source_path: r"^/legacy/(.*)$".to_string(),
+            target_url: "/$1".to_string(),
+            status_code: 301,
+            match_type: "regex".to_string(),
+            ..Default::default()
+        })
+        .expect("create legacy regex redirect");
+
+        // Protocol-relative capture `/legacy//evil.com/` collapses safely to `/evil.com/` (never `//evil.com/`)
+        if let Some(m) = db.match_redirect_and_increment_with_query("/legacy//evil.com/", "") {
+            assert!(
+                m.target_url.starts_with('/') && !m.target_url.starts_with("//"),
+                "must never expand to protocol-relative URL, got {}",
+                m.target_url
+            );
+            assert!(is_safe_redirect_target(&m.target_url));
+        }
+
+        // Scheme / backslash / control-char captures must be rejected outright
+        assert!(db
+            .match_redirect_and_increment_with_query("/legacy/https://evil.com", "")
+            .is_none());
+        assert!(db
+            .match_redirect_and_increment_with_query(r"/legacy/\evil.com", "")
+            .is_none());
+        assert!(db
+            .match_redirect_and_increment_with_query("/legacy/javascript:alert(1)", "")
+            .is_none());
+
+        // Prefix `$rest` must also reject scheme / backslash captures
+        db.create_redirect(&CreateRedirectRequest {
+            source_path: "/go-rel/".to_string(),
+            target_url: "/dest/$rest".to_string(),
+            status_code: 302,
+            match_type: "prefix".to_string(),
+            ..Default::default()
+        })
+        .expect("create prefix redirect");
+        assert!(db
+            .match_redirect_and_increment_with_query("/go-rel/https://evil.com", "")
+            .is_none());
+        assert!(db
+            .match_redirect_and_increment_with_query(r"/go-rel/\evil.com", "")
+            .is_none());
+        assert_eq!(
+            db.match_redirect_and_increment_with_query("/go-rel/safe-page", "")
+                .expect("safe prefix match")
+                .target_url,
+            "/dest/safe-page"
+        );
+    }
+
+    #[test]
+    fn test_thankyou_guard_post_meta_and_form_target() {
+        let db = Database::new_in_memory().expect("in-memory db");
+        let mut post = DaypressPostResponse {
+            slug: "bedankt".to_string(),
+            ..Default::default()
+        };
+        assert!(!db.is_thankyou_guard_enabled_for_post(&post, "/bedankt/"));
+
+        post.meta = serde_json::json!({ "_dp_thankyou_guard": true });
+        assert!(db.is_thankyou_guard_enabled_for_post(&post, "/bedankt/"));
+
+        post.meta = serde_json::json!({});
+        db.save_form_record(&CreateFormRequest {
+            id: Some(9),
+            title: "Lead Form".to_string(),
+            fields: vec![],
+            settings: FormSettings {
+                redirect_url: "/bedankt?src=form".to_string(),
+                thankyou_guard_enabled: true,
+                ..Default::default()
+            },
+        })
+        .expect("save form");
+        assert!(db.is_thankyou_guard_enabled_for_post(&post, "/bedankt/"));
     }
 }

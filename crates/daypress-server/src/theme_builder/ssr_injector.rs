@@ -5,9 +5,10 @@ use super::models::{BreadcrumbItem, RequestContext, ResolvedThemePartials, Templ
 use super::repository::ThemeTemplateRepository;
 use crate::adapters::database::Database;
 use crate::models::{DaypressPostResponse, DaypressSettingsResponse};
+use daypress_ast::render::render_layout_fragment_to_html;
 use daypress_ast::{
-    compile_layout_css, render_layout_to_html, sanitize_ssr_html, DaypressLayout, DaypressNode,
-    NavMenuItem, NodeKind, SymbolOverride,
+    compile_layout_css, sanitize_ssr_html, DaypressLayout, DaypressNode, NavMenuItem, NodeKind,
+    SymbolOverride,
 };
 use std::collections::HashMap;
 
@@ -158,7 +159,7 @@ impl SsrInjector {
                 {
                     let mut layout = tpl.layout.clone();
                     Self::hydrate_layout(&mut layout, hyd_ctx);
-                    let raw_html = render_layout_to_html(&layout);
+                    let raw_html = render_layout_fragment_to_html(&layout, false, false);
                     let sanitized_html = sanitize_ssr_html(&raw_html);
                     let css = compile_layout_css(&layout);
 
@@ -196,7 +197,7 @@ impl SsrInjector {
                 {
                     let mut layout = tpl.layout.clone();
                     Self::hydrate_layout(&mut layout, hyd_ctx);
-                    let raw_html = render_layout_to_html(&layout);
+                    let raw_html = render_layout_fragment_to_html(&layout, false, false);
                     let sanitized_html = sanitize_ssr_html(&raw_html);
                     let css = compile_layout_css(&layout);
 
@@ -231,7 +232,7 @@ impl SsrInjector {
                     if let Some(tpl) = resolve_template_for_type(&singles, single_type, req_ctx) {
                         let mut layout = tpl.layout.clone();
                         Self::hydrate_layout(&mut layout, hyd_ctx);
-                        let raw_html = render_layout_to_html(&layout);
+                        let raw_html = render_layout_fragment_to_html(&layout, false, false);
                         let sanitized_html = sanitize_ssr_html(&raw_html);
                         let css = compile_layout_css(&layout);
 
@@ -256,7 +257,7 @@ impl SsrInjector {
                 {
                     let mut layout = tpl.layout.clone();
                     Self::hydrate_layout(&mut layout, hyd_ctx);
-                    let raw_html = render_layout_to_html(&layout);
+                    let raw_html = render_layout_fragment_to_html(&layout, false, false);
                     let sanitized_html = sanitize_ssr_html(&raw_html);
                     let css = compile_layout_css(&layout);
 
@@ -280,7 +281,7 @@ impl SsrInjector {
                 {
                     let mut layout = tpl.layout.clone();
                     Self::hydrate_layout(&mut layout, hyd_ctx);
-                    let raw_html = render_layout_to_html(&layout);
+                    let raw_html = render_layout_fragment_to_html(&layout, false, false);
                     let sanitized_html = sanitize_ssr_html(&raw_html);
                     let css = compile_layout_css(&layout);
 
@@ -306,7 +307,7 @@ impl SsrInjector {
                 if evaluate_template(tpl, req_ctx).is_some() {
                     let mut layout = tpl.layout.clone();
                     Self::hydrate_layout(&mut layout, hyd_ctx);
-                    let raw_html = render_layout_to_html(&layout);
+                    let raw_html = render_layout_fragment_to_html(&layout, false, false);
                     let sanitized_inner = sanitize_ssr_html(&raw_html);
                     if sanitized_inner.trim().is_empty() {
                         continue;
@@ -794,7 +795,8 @@ impl SsrInjector {
                                 collection_page: ctx.collection_page,
                             };
                             Self::hydrate_layout(&mut mega_layout, &nested_ctx);
-                            let raw_html = render_layout_to_html(&mega_layout);
+                            let raw_html =
+                                render_layout_fragment_to_html(&mega_layout, false, false);
                             let sanitized_html = sanitize_ssr_html(&raw_html);
                             let css = compile_layout_css(&mega_layout);
                             let combined = if css.trim().is_empty() {

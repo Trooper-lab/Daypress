@@ -268,6 +268,57 @@ pub struct PrivacySettings {
     pub analytics_scripts_html: String,
     #[serde(default)]
     pub marketing_scripts_html: String,
+    // --- v1.2 Tag IDs ---
+    #[serde(default)]
+    pub gtm_id: String,
+    #[serde(default)]
+    pub ga4_id: String,
+    #[serde(default)]
+    pub google_ads_id: String,
+    #[serde(default)]
+    pub google_ads_enhanced_conversions: bool,
+    #[serde(default)]
+    pub meta_pixel_id: String,
+    #[serde(default)]
+    pub hotjar_id: String,
+    #[serde(default)]
+    pub adflow_tracker_enabled: bool,
+    #[serde(default = "default_adflow_tracker_url")]
+    pub adflow_tracker_url: String,
+    // --- v1.2 Consent Mode v2 & Banner Modes ---
+    #[serde(default = "default_consent_mode")]
+    pub consent_mode: String,
+    #[serde(default = "default_privacy_true_bool")]
+    pub consent_url_passthrough: bool,
+    #[serde(default = "default_privacy_true_bool")]
+    pub consent_ads_data_redaction: bool,
+    #[serde(default = "default_consent_wait_ms")]
+    pub consent_wait_for_update_ms: u32,
+    // --- v1.2 Attribution & Event Config ---
+    #[serde(default = "default_privacy_true_bool")]
+    pub attribution_capture_enabled: bool,
+    #[serde(default)]
+    pub track_tel_clicks: bool,
+    #[serde(default)]
+    pub tel_conversion_label: String,
+    #[serde(default)]
+    pub track_mailto_clicks: bool,
+    #[serde(default)]
+    pub mailto_conversion_label: String,
+    #[serde(default)]
+    pub track_whatsapp_clicks: bool,
+    #[serde(default)]
+    pub whatsapp_conversion_label: String,
+    #[serde(default)]
+    pub global_floating_widget_html: String,
+    #[serde(default = "default_widget_consent")]
+    pub global_floating_widget_consent: String,
+    #[serde(default = "default_payment_origins")]
+    pub permissions_policy_payment_origins: Vec<String>,
+    #[serde(default)]
+    pub extra_csp_directives: String,
+    #[serde(default)]
+    pub hash_query_route_rules: String,
 }
 
 pub fn default_cookie_banner_position() -> String {
@@ -294,6 +345,30 @@ pub fn default_cookie_manage_label() -> String {
     "Manage Preferences".to_string()
 }
 
+pub fn default_adflow_tracker_url() -> String {
+    "https://go.adpagina.nl/tracker.js".to_string()
+}
+
+pub fn default_consent_mode() -> String {
+    "strict_opt_in".to_string()
+}
+
+pub fn default_privacy_true_bool() -> bool {
+    true
+}
+
+pub fn default_consent_wait_ms() -> u32 {
+    500
+}
+
+pub fn default_widget_consent() -> String {
+    "necessary".to_string()
+}
+
+pub fn default_payment_origins() -> Vec<String> {
+    vec!["self".to_string()]
+}
+
 impl Default for PrivacySettings {
     fn default() -> Self {
         Self {
@@ -308,6 +383,215 @@ impl Default for PrivacySettings {
             gate_builtin_analytics: false,
             analytics_scripts_html: String::new(),
             marketing_scripts_html: String::new(),
+            gtm_id: String::new(),
+            ga4_id: String::new(),
+            google_ads_id: String::new(),
+            google_ads_enhanced_conversions: false,
+            meta_pixel_id: String::new(),
+            hotjar_id: String::new(),
+            adflow_tracker_enabled: false,
+            adflow_tracker_url: default_adflow_tracker_url(),
+            consent_mode: default_consent_mode(),
+            consent_url_passthrough: default_privacy_true_bool(),
+            consent_ads_data_redaction: default_privacy_true_bool(),
+            consent_wait_for_update_ms: default_consent_wait_ms(),
+            attribution_capture_enabled: default_privacy_true_bool(),
+            track_tel_clicks: false,
+            tel_conversion_label: String::new(),
+            track_mailto_clicks: false,
+            mailto_conversion_label: String::new(),
+            track_whatsapp_clicks: false,
+            whatsapp_conversion_label: String::new(),
+            global_floating_widget_html: String::new(),
+            global_floating_widget_consent: default_widget_consent(),
+            permissions_policy_payment_origins: default_payment_origins(),
+            extra_csp_directives: String::new(),
+            hash_query_route_rules: String::new(),
         }
+    }
+}
+
+/// Partial patch payload for `POST /d-admin/api/options-privacy` so omitted JSON fields
+/// preserve existing persisted settings instead of resetting to defaults.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PrivacySettingsUpdate {
+    pub wp_page_for_privacy_policy: Option<i64>,
+    pub cookie_banner_enabled: Option<bool>,
+    pub cookie_banner_position: Option<String>,
+    pub cookie_banner_title: Option<String>,
+    pub cookie_banner_message: Option<String>,
+    pub cookie_accept_all_label: Option<String>,
+    pub cookie_reject_label: Option<String>,
+    pub cookie_manage_label: Option<String>,
+    pub gate_builtin_analytics: Option<bool>,
+    pub analytics_scripts_html: Option<String>,
+    pub marketing_scripts_html: Option<String>,
+    pub gtm_id: Option<String>,
+    pub ga4_id: Option<String>,
+    pub google_ads_id: Option<String>,
+    pub google_ads_enhanced_conversions: Option<bool>,
+    pub meta_pixel_id: Option<String>,
+    pub hotjar_id: Option<String>,
+    pub adflow_tracker_enabled: Option<bool>,
+    pub adflow_tracker_url: Option<String>,
+    pub consent_mode: Option<String>,
+    pub consent_url_passthrough: Option<bool>,
+    pub consent_ads_data_redaction: Option<bool>,
+    pub consent_wait_for_update_ms: Option<u32>,
+    pub attribution_capture_enabled: Option<bool>,
+    pub track_tel_clicks: Option<bool>,
+    pub tel_conversion_label: Option<String>,
+    pub track_mailto_clicks: Option<bool>,
+    pub mailto_conversion_label: Option<String>,
+    pub track_whatsapp_clicks: Option<bool>,
+    pub whatsapp_conversion_label: Option<String>,
+    pub global_floating_widget_html: Option<String>,
+    pub global_floating_widget_consent: Option<String>,
+    pub permissions_policy_payment_origins: Option<Vec<String>>,
+    pub extra_csp_directives: Option<String>,
+    pub hash_query_route_rules: Option<String>,
+}
+
+impl PrivacySettingsUpdate {
+    pub fn apply_to(&self, target: &mut PrivacySettings) {
+        if let Some(v) = self.wp_page_for_privacy_policy {
+            target.wp_page_for_privacy_policy = v;
+        }
+        if let Some(v) = self.cookie_banner_enabled {
+            target.cookie_banner_enabled = v;
+        }
+        if let Some(ref v) = self.cookie_banner_position {
+            target.cookie_banner_position = v.clone();
+        }
+        if let Some(ref v) = self.cookie_banner_title {
+            target.cookie_banner_title = v.clone();
+        }
+        if let Some(ref v) = self.cookie_banner_message {
+            target.cookie_banner_message = v.clone();
+        }
+        if let Some(ref v) = self.cookie_accept_all_label {
+            target.cookie_accept_all_label = v.clone();
+        }
+        if let Some(ref v) = self.cookie_reject_label {
+            target.cookie_reject_label = v.clone();
+        }
+        if let Some(ref v) = self.cookie_manage_label {
+            target.cookie_manage_label = v.clone();
+        }
+        if let Some(v) = self.gate_builtin_analytics {
+            target.gate_builtin_analytics = v;
+        }
+        if let Some(ref v) = self.analytics_scripts_html {
+            target.analytics_scripts_html = v.clone();
+        }
+        if let Some(ref v) = self.marketing_scripts_html {
+            target.marketing_scripts_html = v.clone();
+        }
+        if let Some(ref v) = self.gtm_id {
+            target.gtm_id = v.clone();
+        }
+        if let Some(ref v) = self.ga4_id {
+            target.ga4_id = v.clone();
+        }
+        if let Some(ref v) = self.google_ads_id {
+            target.google_ads_id = v.clone();
+        }
+        if let Some(v) = self.google_ads_enhanced_conversions {
+            target.google_ads_enhanced_conversions = v;
+        }
+        if let Some(ref v) = self.meta_pixel_id {
+            target.meta_pixel_id = v.clone();
+        }
+        if let Some(ref v) = self.hotjar_id {
+            target.hotjar_id = v.clone();
+        }
+        if let Some(v) = self.adflow_tracker_enabled {
+            target.adflow_tracker_enabled = v;
+        }
+        if let Some(ref v) = self.adflow_tracker_url {
+            target.adflow_tracker_url = v.clone();
+        }
+        if let Some(ref v) = self.consent_mode {
+            target.consent_mode = v.clone();
+        }
+        if let Some(v) = self.consent_url_passthrough {
+            target.consent_url_passthrough = v;
+        }
+        if let Some(v) = self.consent_ads_data_redaction {
+            target.consent_ads_data_redaction = v;
+        }
+        if let Some(v) = self.consent_wait_for_update_ms {
+            target.consent_wait_for_update_ms = v;
+        }
+        if let Some(v) = self.attribution_capture_enabled {
+            target.attribution_capture_enabled = v;
+        }
+        if let Some(v) = self.track_tel_clicks {
+            target.track_tel_clicks = v;
+        }
+        if let Some(ref v) = self.tel_conversion_label {
+            target.tel_conversion_label = v.clone();
+        }
+        if let Some(v) = self.track_mailto_clicks {
+            target.track_mailto_clicks = v;
+        }
+        if let Some(ref v) = self.mailto_conversion_label {
+            target.mailto_conversion_label = v.clone();
+        }
+        if let Some(v) = self.track_whatsapp_clicks {
+            target.track_whatsapp_clicks = v;
+        }
+        if let Some(ref v) = self.whatsapp_conversion_label {
+            target.whatsapp_conversion_label = v.clone();
+        }
+        if let Some(ref v) = self.global_floating_widget_html {
+            target.global_floating_widget_html = v.clone();
+        }
+        if let Some(ref v) = self.global_floating_widget_consent {
+            target.global_floating_widget_consent = v.clone();
+        }
+        if let Some(ref v) = self.permissions_policy_payment_origins {
+            target.permissions_policy_payment_origins = v.clone();
+        }
+        if let Some(ref v) = self.extra_csp_directives {
+            target.extra_csp_directives = v.clone();
+        }
+        if let Some(ref v) = self.hash_query_route_rules {
+            target.hash_query_route_rules = v.clone();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_privacy_settings_explicit_serde_defaults() {
+        let parsed: PrivacySettings = serde_json::from_str("{}").expect("deserialize empty json");
+        assert_eq!(parsed.consent_mode, "strict_opt_in");
+        assert!(parsed.consent_url_passthrough);
+        assert!(parsed.consent_ads_data_redaction);
+        assert_eq!(parsed.consent_wait_for_update_ms, 500);
+        assert!(parsed.attribution_capture_enabled);
+        assert_eq!(
+            parsed.adflow_tracker_url,
+            "https://go.adpagina.nl/tracker.js"
+        );
+        assert_eq!(parsed.global_floating_widget_consent, "necessary");
+        assert_eq!(
+            parsed.permissions_policy_payment_origins,
+            vec!["self".to_string()]
+        );
+
+        let patch: PrivacySettingsUpdate =
+            serde_json::from_str(r#"{"gtm_id":"GTM-123","consent_wait_for_update_ms":750}"#)
+                .expect("patch parse");
+        let mut merged = PrivacySettings::default();
+        patch.apply_to(&mut merged);
+        assert_eq!(merged.gtm_id, "GTM-123");
+        assert_eq!(merged.consent_wait_for_update_ms, 750);
+        assert!(merged.consent_url_passthrough);
+        assert_eq!(merged.consent_mode, "strict_opt_in");
     }
 }

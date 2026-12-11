@@ -629,3 +629,47 @@ INSERT OR IGNORE INTO daypress_schema_migrations (version, name) VALUES
 
 PRAGMA user_version = 100;
 "#;
+
+/// v1.2 Pro Agency & GHL/Attribution/Redirects/ThankYou-Guard Additive Upgrades.
+///
+/// Keeps `DAYPRESS_SCHEMA_VERSION = 100` (`PRAGMA user_version = 100`) intact across 1.x releases.
+pub const V110_PRO_AGENCY_UPGRADES_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS daypress_site_secrets (
+    secret_key TEXT PRIMARY KEY,
+    ciphertext TEXT NOT NULL,
+    key_version INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS daypress_crm_sync_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    provider TEXT NOT NULL DEFAULT 'gohighlevel',
+    entry_id INTEGER NOT NULL,
+    form_id INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    contact_id TEXT DEFAULT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 6,
+    next_retry_at TEXT NOT NULL DEFAULT (datetime('now')),
+    last_http_status INTEGER DEFAULT NULL,
+    last_error TEXT DEFAULT NULL,
+    dry_run INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_crm_sync_due ON daypress_crm_sync_queue(status, next_retry_at);
+CREATE INDEX IF NOT EXISTS idx_crm_sync_entry ON daypress_crm_sync_queue(entry_id, provider);
+
+CREATE TABLE IF NOT EXISTS daypress_thankyou_tokens (
+    token_hash TEXT PRIMARY KEY,
+    form_id INTEGER NOT NULL,
+    entry_id INTEGER NOT NULL,
+    expires_at TEXT NOT NULL,
+    consumed_at TEXT DEFAULT NULL
+);
+
+INSERT OR IGNORE INTO daypress_schema_migrations (version, name) VALUES
+    (110, 'v1.2_ghl_attribution_redirects_embeds');
+"#;
