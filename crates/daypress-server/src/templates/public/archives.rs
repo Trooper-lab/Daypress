@@ -1,6 +1,6 @@
 //! Public Archive, Search, and 404 Templates (`templates/public/archives.rs`).
 
-use super::shell::{plain_text_excerpt, render_base_layout};
+use super::shell::{plain_text_excerpt, render_base_layout, render_base_layout_404};
 use crate::auth::AuthUser;
 use crate::models::{DaypressPostResponse, DaypressSettingsResponse};
 use crate::templates::utils::escape_html;
@@ -183,14 +183,7 @@ pub fn render_not_found_page(
                 tpl_html
             )
         };
-        return render_base_layout(
-            "404 Not Found",
-            settings,
-            &body,
-            current_user,
-            None,
-            partials,
-        );
+        return render_base_layout_404("404 Not Found", settings, &body, current_user, partials);
     }
 
     let body = r##"
@@ -204,12 +197,5 @@ pub fn render_not_found_page(
         </section>
     "##;
 
-    render_base_layout(
-        "404 Not Found",
-        settings,
-        body,
-        current_user,
-        None,
-        partials,
-    )
+    render_base_layout_404("404 Not Found", settings, body, current_user, partials)
 }

@@ -527,15 +527,11 @@ pub async fn handle_home_or_query(
         } else {
             let req_ctx = RequestContext::for_404(&format!("/?p={}", id));
             let partials = SsrInjector::resolve_and_hydrate_partials(&db, &req_ctx, &settings);
-            return (
-                StatusCode::NOT_FOUND,
-                Html(templates::render_not_found_page(
-                    &settings,
-                    user.as_ref(),
-                    Some(&partials),
-                )),
-            )
-                .into_response();
+            return not_found_html_response(templates::render_not_found_page(
+                &settings,
+                user.as_ref(),
+                Some(&partials),
+            ));
         }
     }
 
@@ -565,15 +561,11 @@ pub async fn handle_home_or_query(
         } else {
             let req_ctx = RequestContext::for_404(&format!("/?page_id={}", id));
             let partials = SsrInjector::resolve_and_hydrate_partials(&db, &req_ctx, &settings);
-            return (
-                StatusCode::NOT_FOUND,
-                Html(templates::render_not_found_page(
-                    &settings,
-                    user.as_ref(),
-                    Some(&partials),
-                )),
-            )
-                .into_response();
+            return not_found_html_response(templates::render_not_found_page(
+                &settings,
+                user.as_ref(),
+                Some(&partials),
+            ));
         }
     }
 
@@ -807,6 +799,18 @@ fn posts_page_response(
         .store_and_serve(cache_key, headers, user.is_some(), final_html)
 }
 
+pub(crate) fn not_found_html_response(html: String) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        [(
+            header::HeaderName::from_static("x-robots-tag"),
+            "noindex, follow",
+        )],
+        Html(html),
+    )
+        .into_response()
+}
+
 fn not_found_response(
     db: &Database,
     settings: &models::DaypressSettingsResponse,
@@ -815,15 +819,11 @@ fn not_found_response(
 ) -> Response {
     let req_ctx = RequestContext::for_404(path);
     let partials = SsrInjector::resolve_and_hydrate_partials(db, &req_ctx, settings);
-    (
-        StatusCode::NOT_FOUND,
-        Html(templates::render_not_found_page(
-            settings,
-            user,
-            Some(&partials),
-        )),
-    )
-        .into_response()
+    not_found_html_response(templates::render_not_found_page(
+        settings,
+        user,
+        Some(&partials),
+    ))
 }
 
 pub async fn handle_single(
@@ -1151,16 +1151,12 @@ pub async fn handle_single(
     let req_ctx = RequestContext::for_404(&req_path);
     let partials = SsrInjector::resolve_and_hydrate_partials(&db, &req_ctx, &settings);
 
-    (
-        StatusCode::NOT_FOUND,
-        Html(crate::plugins::inject_plugin_hooks_into_html(
-            &db,
-            &settings,
-            None,
-            templates::render_not_found_page(&settings, user.as_ref(), Some(&partials)),
-        )),
-    )
-        .into_response()
+    not_found_html_response(crate::plugins::inject_plugin_hooks_into_html(
+        &db,
+        &settings,
+        None,
+        templates::render_not_found_page(&settings, user.as_ref(), Some(&partials)),
+    ))
 }
 
 pub(crate) fn hydrate_post_terms(
@@ -1398,14 +1394,10 @@ pub async fn handle_newsletter_confirm(
             }
             (StatusCode::OK, resp_headers, Html(html)).into_response()
         }
-        _ => (
-            StatusCode::NOT_FOUND,
-            Html(
-                "<!DOCTYPE html><html><body style=\"font-family:sans-serif;text-align:center;padding:60px;\"><h1>Invalid or expired confirmation link</h1><p><a href=\"/\">Return home</a></p></body></html>"
-                    .to_string(),
-            ),
-        )
-            .into_response(),
+        _ => not_found_html_response(
+            "<!DOCTYPE html><html><body style=\"font-family:sans-serif;text-align:center;padding:60px;\"><h1>Invalid or expired confirmation link</h1><p><a href=\"/\">Return home</a></p></body></html>"
+                .to_string(),
+        ),
     }
 }
 
@@ -1449,14 +1441,10 @@ pub async fn handle_newsletter_unsubscribe(
             );
             (StatusCode::OK, resp_headers, Html(html)).into_response()
         }
-        _ => (
-            StatusCode::NOT_FOUND,
-            Html(
-                "<!DOCTYPE html><html><body style=\"font-family:sans-serif;text-align:center;padding:60px;\"><h1>Unsubscribe link not found</h1><p><a href=\"/\">Return home</a></p></body></html>"
-                    .to_string(),
-            ),
-        )
-            .into_response(),
+        _ => not_found_html_response(
+            "<!DOCTYPE html><html><body style=\"font-family:sans-serif;text-align:center;padding:60px;\"><h1>Unsubscribe link not found</h1><p><a href=\"/\">Return home</a></p></body></html>"
+                .to_string(),
+        ),
     }
 }
 
@@ -1499,13 +1487,9 @@ pub async fn handle_shortlink_redirect(
             }
             (status, resp_headers, "").into_response()
         }
-        None => (
-            StatusCode::NOT_FOUND,
-            Html(
-                "<!DOCTYPE html><html><body style=\"font-family:sans-serif;text-align:center;padding:60px;\"><h1>Shortlink not found</h1><p><a href=\"/\">Return home</a></p></body></html>"
-                    .to_string(),
-            ),
-        )
-            .into_response(),
+        None => not_found_html_response(
+            "<!DOCTYPE html><html><body style=\"font-family:sans-serif;text-align:center;padding:60px;\"><h1>Shortlink not found</h1><p><a href=\"/\">Return home</a></p></body></html>"
+                .to_string(),
+        ),
     }
 }

@@ -136,15 +136,11 @@ fn term_archive_response(
     }
     let req_ctx = RequestContext::for_404(&base_path);
     let partials = SsrInjector::resolve_and_hydrate_partials(db, &req_ctx, &settings);
-    (
-        StatusCode::NOT_FOUND,
-        Html(templates::render_not_found_page(
-            &settings,
-            user,
-            Some(&partials),
-        )),
-    )
-        .into_response()
+    crate::handlers::public_ssr::not_found_html_response(templates::render_not_found_page(
+        &settings,
+        user,
+        Some(&partials),
+    ))
 }
 
 pub async fn handle_category_archive(
@@ -343,15 +339,9 @@ pub async fn handle_cpt_single(
             | "author"
     ) {
         let settings = db.get_settings().unwrap_or_default();
-        return (
-            StatusCode::NOT_FOUND,
-            Html(templates::render_not_found_page(
-                &settings,
-                user.as_ref(),
-                None,
-            )),
-        )
-            .into_response();
+        return crate::handlers::public_ssr::not_found_html_response(
+            templates::render_not_found_page(&settings, user.as_ref(), None),
+        );
     }
 
     let req_path = format!("/{}/{}/", pt, clean_slug);
@@ -524,16 +514,14 @@ pub async fn handle_cpt_single(
     let req_ctx = RequestContext::for_404(&req_path);
     let partials = SsrInjector::resolve_and_hydrate_partials(&db, &req_ctx, &settings);
 
-    (
-        StatusCode::NOT_FOUND,
-        Html(crate::plugins::inject_plugin_hooks_into_html(
+    crate::handlers::public_ssr::not_found_html_response(
+        crate::plugins::inject_plugin_hooks_into_html(
             &db,
             &settings,
             None,
             templates::render_not_found_page(&settings, user.as_ref(), Some(&partials)),
-        )),
+        ),
     )
-        .into_response()
 }
 
 pub async fn handle_localized_cpt_single(
@@ -792,15 +780,13 @@ pub async fn handle_localized_cpt_single(
     } else {
         None
     };
-    (
-        StatusCode::NOT_FOUND,
-        Html(crate::plugins::inject_plugin_hooks_into_html_with_lang(
+    crate::handlers::public_ssr::not_found_html_response(
+        crate::plugins::inject_plugin_hooks_into_html_with_lang(
             &db,
             &settings,
             None,
             route_lang,
             templates::render_not_found_page(&settings, user.as_ref(), Some(&partials)),
-        )),
+        ),
     )
-        .into_response()
 }

@@ -35,6 +35,7 @@ pub struct HeadMetaOutput {
     pub meta_desc: String,
     pub robots_meta: &'static str,
     pub canonical_tag: String,
+    pub og_url_tag: String,
     pub og_image_tags: String,
     pub schema_type: String,
     pub schema_json_ld: String,
@@ -463,6 +464,15 @@ fn build_rich_schema_json_ld(
     serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_else(|_| "{}".to_string())
 }
 
+fn absolutize_meta_url(raw: &str, base_url: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with('/') && !trimmed.starts_with("//") && !base_url.is_empty() {
+        format!("{base_url}{trimmed}")
+    } else {
+        trimmed.to_string()
+    }
+}
+
 pub fn render_head_meta(
     title: &str,
     settings: &DaypressSettingsResponse,
@@ -470,12 +480,24 @@ pub fn render_head_meta(
     site_name: &str,
     site_desc: &str,
 ) -> HeadMetaOutput {
+    render_head_meta_with_options(title, settings, current_post, site_name, site_desc, false)
+}
+
+pub fn render_head_meta_with_options(
+    title: &str,
+    settings: &DaypressSettingsResponse,
+    current_post: Option<&DaypressPostResponse>,
+    site_name: &str,
+    site_desc: &str,
+    is_404: bool,
+) -> HeadMetaOutput {
     let base_url = settings.url.trim_end_matches('/');
-    let is_front_page = current_post.is_some_and(|p| {
-        settings.show_on_front == "page"
-            && settings.page_on_front > 0
-            && p.id == settings.page_on_front
-    });
+    let is_front_page = !is_404
+        && current_post.is_some_and(|p| {
+            settings.show_on_front == "page"
+                && settings.page_on_front > 0
+                && p.id == settings.page_on_front
+        });
 
     let page_title = if let Some(post) = current_post {
         if !post.seo_title.trim().is_empty() {
@@ -514,14 +536,18 @@ pub fn render_head_meta(
         site_desc.to_string()
     };
 
-    let robots_meta =
-        if !settings.blog_public || current_post.map(|p| p.seo_noindex).unwrap_or(false) {
-            r#"<meta name="robots" content="noindex, follow" />"#
-        } else {
-            r#"<meta name="robots" content="index, follow" />"#
-        };
+    let robots_meta = if is_404
+        || !settings.blog_public
+        || current_post.map(|p| p.seo_noindex).unwrap_or(false)
+    {
+        r#"<meta name="robots" content="noindex, follow" />"#
+    } else {
+        r#"<meta name="robots" content="index, follow" />"#
+    };
 
-    let can_url = if let Some(post) = current_post {
+    let can_url = if is_404 {
+        String::new()
+    } else if let Some(post) = current_post {
         if !post.seo_canonical.trim().is_empty() {
             post.seo_canonical.trim().to_string()
         } else if is_front_page {
@@ -531,8 +557,10 @@ pub fn render_head_meta(
         } else {
             format!("{}/{}/", base_url, post.slug.trim_matches('/'))
         }
-    } else {
+    } else if !base_url.is_empty() {
         format!("{}/", base_url)
+    } else {
+        String::new()
     };
 
     let canonical_tag = if !can_url.is_empty() {
@@ -544,16 +572,25 @@ pub fn render_head_meta(
         String::new()
     };
 
+    let og_url_tag = if !can_url.is_empty() {
+        format!(
+            r#"<meta property="og:url" content="{}" />"#,
+            escape_html(&can_url)
+        )
+    } else {
+        String::new()
+    };
+
     // Resolve explicit OpenGraph image or fallback to automatic Rust-rendered 1200x630 PNG card
     let og_image_url = if let Some(post) = current_post {
         if !post.seo_og_image.trim().is_empty() {
-            post.seo_og_image.trim().to_string()
+            absolutize_meta_url(&post.seo_og_image, base_url)
         } else if let Some(feat) = post
             .featured_image_url
             .as_deref()
             .filter(|u| !u.trim().is_empty())
         {
-            feat.trim().to_string()
+            absolutize_meta_url(feat, base_url)
         } else if is_front_page || post.id <= 0 {
             format!("{}/og-image/home.png", base_url)
         } else {
@@ -624,6 +661,7 @@ pub fn render_head_meta(
         meta_desc,
         robots_meta,
         canonical_tag,
+        og_url_tag,
         og_image_tags,
         schema_type,
         schema_json_ld,

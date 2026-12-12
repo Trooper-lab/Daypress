@@ -1053,3 +1053,82 @@ async fn test_v09_security_hardening_ssrf_csrf_and_secret_protection() {
         "Cross-site cookie mutation without valid origin must be rejected"
     );
 }
+
+#[tokio::test]
+async fn test_http_404_sets_x_robots_noindex_and_omits_canonical_while_200_sets_og_url() {
+    use axum::body::{to_bytes, Body};
+    use axum::http::{Request, StatusCode};
+    use tower::ServiceExt;
+
+    let db = Database::new_in_memory().expect("in-memory db");
+    db.set_option("siteurl", "https://brand.example.nl")
+        .expect("set siteurl");
+    db.set_option("home", "https://brand.example.nl")
+        .expect("set home");
+    let _page = db
+        .create_post(&CreatePostRequest {
+            title: "Contact".to_string(),
+            slug: Some("contact".to_string()),
+            content: "<p>Get in touch.</p>".to_string(),
+            status: "publish".to_string(),
+            post_type: "page".to_string(),
+            ..Default::default()
+        })
+        .expect("create page");
+
+    let app = create_app(db);
+
+    let res_404 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/does-not-exist-404-check/")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_404.status(), StatusCode::NOT_FOUND);
+    assert_eq!(
+        res_404
+            .headers()
+            .get("x-robots-tag")
+            .and_then(|v| v.to_str().ok()),
+        Some("noindex, follow")
+    );
+    let body_404 = String::from_utf8(
+        to_bytes(res_404.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(body_404.contains(r#"<meta name="robots" content="noindex, follow" />"#));
+    assert!(!body_404.contains(r#"<link rel="canonical""#));
+    assert!(!body_404.contains(r#"<meta property="og:url""#));
+
+    let res_200 = app
+        .oneshot(
+            Request::builder()
+                .uri("/contact/")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_200.status(), StatusCode::OK);
+    assert!(res_200.headers().get("x-robots-tag").is_none());
+    let body_200 = String::from_utf8(
+        to_bytes(res_200.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(body_200.contains(r#"<meta name="robots" content="index, follow" />"#));
+    assert!(
+        body_200.contains(r#"<link rel="canonical" href="https://brand.example.nl/contact/" />"#)
+    );
+    assert!(body_200
+        .contains(r#"<meta property="og:url" content="https://brand.example.nl/contact/" />"#));
+}

@@ -7,7 +7,7 @@
 
 use super::admin_bar::render_admin_bar;
 pub use super::head_meta::plain_text_excerpt;
-use super::head_meta::{render_head_meta, HeadMetaOutput};
+use super::head_meta::{render_head_meta_with_options, HeadMetaOutput};
 use super::site_chrome;
 use crate::auth::AuthUser;
 use crate::models::{CustomFontFace, DaypressPostResponse, DaypressSettingsResponse};
@@ -1254,6 +1254,25 @@ pub fn render_base_layout(
     )
 }
 
+pub fn render_base_layout_404(
+    title: &str,
+    settings: &DaypressSettingsResponse,
+    content: &str,
+    current_user: Option<&AuthUser>,
+    partials: Option<&ResolvedThemePartials>,
+) -> String {
+    render_base_layout_inner(
+        title,
+        settings,
+        content,
+        current_user,
+        None,
+        partials,
+        None,
+        true,
+    )
+}
+
 pub fn render_base_layout_with_lang(
     title: &str,
     settings: &DaypressSettingsResponse,
@@ -1263,6 +1282,28 @@ pub fn render_base_layout_with_lang(
     partials: Option<&ResolvedThemePartials>,
     route_lang_override: Option<&str>,
 ) -> String {
+    render_base_layout_inner(
+        title,
+        settings,
+        content,
+        current_user,
+        current_post,
+        partials,
+        route_lang_override,
+        false,
+    )
+}
+
+fn render_base_layout_inner(
+    title: &str,
+    settings: &DaypressSettingsResponse,
+    content: &str,
+    current_user: Option<&AuthUser>,
+    current_post: Option<&DaypressPostResponse>,
+    partials: Option<&ResolvedThemePartials>,
+    route_lang_override: Option<&str>,
+    is_404: bool,
+) -> String {
     let site_name = site_chrome::site_name(settings);
     let site_desc = site_chrome::site_description(settings);
 
@@ -1271,11 +1312,12 @@ pub fn render_base_layout_with_lang(
         meta_desc,
         robots_meta,
         canonical_tag,
+        og_url_tag,
         og_image_tags,
         schema_type: _,
         schema_json_ld,
         feed_links,
-    } = render_head_meta(title, settings, current_post, site_name, site_desc);
+    } = render_head_meta_with_options(title, settings, current_post, site_name, site_desc, is_404);
 
     let brand_color = site_chrome::brand_color(settings);
 
@@ -1471,6 +1513,7 @@ pub fn render_base_layout_with_lang(
 	<meta property="og:title" content="{page_title}" />
 	<meta property="og:description" content="{meta_desc}" />
 	<meta property="og:type" content="website" />
+	{og_url_tag}
 	<meta property="og:site_name" content="{site_name}" />
 	<meta name="twitter:card" content="summary_large_image" />
 	<meta name="twitter:title" content="{page_title}" />
@@ -1712,6 +1755,7 @@ pub fn render_base_layout_with_lang(
         meta_desc = escape_html(&meta_desc),
         robots_meta = robots_meta,
         canonical_tag = canonical_tag,
+        og_url_tag = og_url_tag,
         feed_links = feed_links,
         og_image_tags = og_image_tags,
         favicon_href = favicon_href,
@@ -1832,5 +1876,56 @@ mod tests {
         );
         assert!(out.contains("Cormorant Garamond"));
         assert!(!out.contains("javascript:alert"));
+    }
+
+    #[test]
+    fn test_404_page_emits_noindex_and_omits_canonical_and_og_url() {
+        let settings = DaypressSettingsResponse {
+            title: "Example Brand".to_string(),
+            url: "https://example.nl".to_string(),
+            blog_public: true,
+            ..Default::default()
+        };
+        let html_404 =
+            crate::templates::public::archives::render_not_found_page(&settings, None, None);
+        assert!(
+            html_404.contains(r#"<meta name="robots" content="noindex, follow" />"#),
+            "404 page must emit noindex robots meta"
+        );
+        assert!(
+            !html_404.contains(r#"<link rel="canonical""#),
+            "404 page must not emit canonical pointing to homepage"
+        );
+        assert!(
+            !html_404.contains(r#"<meta property="og:url""#),
+            "404 page must not emit og:url pointing to homepage"
+        );
+
+        let post = DaypressPostResponse {
+            id: 42,
+            slug: "over-ons".to_string(),
+            post_type: "page".to_string(),
+            status: "publish".to_string(),
+            link: "https://example.nl/over-ons/".to_string(),
+            featured_image_url: Some("/uploads/team.webp".to_string()),
+            ..Default::default()
+        };
+        let html_page = render_base_layout(
+            "Over ons",
+            &settings,
+            "<p>Hallo</p>",
+            None,
+            Some(&post),
+            None,
+        );
+        assert!(html_page.contains(r#"<meta name="robots" content="index, follow" />"#));
+        assert!(
+            html_page.contains(r#"<link rel="canonical" href="https://example.nl/over-ons/" />"#)
+        );
+        assert!(html_page
+            .contains(r#"<meta property="og:url" content="https://example.nl/over-ons/" />"#));
+        assert!(html_page.contains(
+            r#"<meta property="og:image" content="https://example.nl/uploads/team.webp" />"#
+        ));
     }
 }
