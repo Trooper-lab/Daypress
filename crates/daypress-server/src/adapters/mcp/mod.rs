@@ -1116,7 +1116,10 @@ fn dispatch_tool_call(
         }
         "daypress_get_email_status" => {
             let logs_limit = args.get("logs_limit").and_then(Value::as_i64).unwrap_or(20);
-            let queue_limit = args.get("queue_limit").and_then(Value::as_i64).unwrap_or(20);
+            let queue_limit = args
+                .get("queue_limit")
+                .and_then(Value::as_i64)
+                .unwrap_or(20);
             service
                 .options_repo()
                 .get_email_status_json(logs_limit, queue_limit)
@@ -1571,9 +1574,15 @@ mod tests {
         assert_eq!(tools.len(), 53, "Expected exactly 53 MCP tools in manifest");
         assert!(tools.iter().any(|t| t["name"] == "daypress_attach_form"));
         assert!(tools.iter().any(|t| t["name"] == "daypress_delete_form"));
-        assert!(tools.iter().any(|t| t["name"] == "daypress_get_email_status"));
-        assert!(tools.iter().any(|t| t["name"] == "daypress_update_email_settings"));
-        assert!(tools.iter().any(|t| t["name"] == "daypress_send_test_email"));
+        assert!(tools
+            .iter()
+            .any(|t| t["name"] == "daypress_get_email_status"));
+        assert!(tools
+            .iter()
+            .any(|t| t["name"] == "daypress_update_email_settings"));
+        assert!(tools
+            .iter()
+            .any(|t| t["name"] == "daypress_send_test_email"));
 
         for tool in tools {
             let name = tool["name"].as_str().expect("tool name");

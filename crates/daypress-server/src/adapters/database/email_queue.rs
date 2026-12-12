@@ -567,7 +567,10 @@ impl Database {
 
     /// Prunes metadata-only delivery logs and terminal queue records older than `retention_days`
     /// (default 30 days) for AVG/GDPR compliance. Returns `(pruned_logs, pruned_queue)`.
-    pub fn prune_expired_email_records(&self, retention_days: i64) -> Result<(usize, usize), AppError> {
+    pub fn prune_expired_email_records(
+        &self,
+        retention_days: i64,
+    ) -> Result<(usize, usize), AppError> {
         let conn = self
             .conn
             .lock()
@@ -591,7 +594,7 @@ pub fn spawn_email_retry_worker(db: Database) {
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(15));
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        let mut last_prune = Instant::now() - Duration::from_secs(3600);
+        let mut last_prune: Option<Instant> = None;
         loop {
             ticker.tick().await;
             if in_flight
@@ -601,10 +604,10 @@ pub fn spawn_email_retry_worker(db: Database) {
                 continue;
             }
             let _ = crate::email::process_due_email_jobs_once(&db, 20).await;
-            if last_prune.elapsed() >= Duration::from_secs(3600) {
+            if last_prune.is_none_or(|t| t.elapsed() >= Duration::from_secs(3600)) {
                 let retention = crate::email::load_site_email_settings(&db).retention_days;
                 let _ = db.prune_expired_email_records(retention);
-                last_prune = Instant::now();
+                last_prune = Some(Instant::now());
             }
             in_flight.store(false, Ordering::SeqCst);
         }

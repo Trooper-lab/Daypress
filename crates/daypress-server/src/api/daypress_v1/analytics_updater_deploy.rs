@@ -244,12 +244,9 @@ pub(crate) async fn send_test_email_handler(
     State(db): State<Database>,
     Json(payload): Json<TestEmailPayload>,
 ) -> Result<Json<crate::email::EmailSendOutcome>, AppError> {
-    let outcome = crate::email::send_test_email_sync(
-        &db,
-        payload.to.as_deref(),
-        payload.subject.as_deref(),
-    )
-    .await?;
+    let outcome =
+        crate::email::send_test_email_sync(&db, payload.to.as_deref(), payload.subject.as_deref())
+            .await?;
     Ok(Json(outcome))
 }
 

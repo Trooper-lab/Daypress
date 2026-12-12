@@ -690,7 +690,10 @@ pub fn build_form_notification_email_bodies(
 ) -> (String, String) {
     let esc = crate::templates::utils::escape_html;
     let base_trimmed = base_url.trim_end_matches('/');
-    let vault_url = format!("{base_trimmed}/d-admin/forms/entries?form_id={}", form_rec.id);
+    let vault_url = format!(
+        "{base_trimmed}/d-admin/forms/entries?form_id={}",
+        form_rec.id
+    );
 
     // Map field name -> (human label, field_type) in schema order
     let mut label_map: std::collections::HashMap<String, (String, String)> =
@@ -953,7 +956,9 @@ pub(crate) async fn deliver_form_submission_notifications(
         .or_else(|| compute_lead_score(&form_fields, &settings, data_map));
     let attribution_map: serde_json::Map<String, Value> = crm_info
         .as_ref()
-        .and_then(|i| serde_json::from_str::<serde_json::Map<String, Value>>(&i.attribution_json).ok())
+        .and_then(|i| {
+            serde_json::from_str::<serde_json::Map<String, Value>>(&i.attribution_json).ok()
+        })
         .filter(|m| !m.is_empty())
         .unwrap_or_else(|| extract_attribution_map(data_map, source_url, ""));
 
@@ -1099,7 +1104,7 @@ pub(crate) async fn deliver_form_submission_notifications(
                 from_email: None,
                 from_name: None,
                 category: Some("form_autoresponder".to_string()),
-                related_entry_id: Some(entry_id),
+                related_entry_id: None,
             };
             match crate::email::enqueue_and_dispatch_email(db, &auto_msg).await {
                 Ok(outcome) if outcome.success => {
@@ -1124,7 +1129,9 @@ pub(crate) async fn deliver_form_submission_notifications(
                     if email_error.is_empty() {
                         email_error = format!(
                             "Auto-responder failed: {}",
-                            outcome.error.unwrap_or_else(|| "delivery failed".to_string())
+                            outcome
+                                .error
+                                .unwrap_or_else(|| "delivery failed".to_string())
                         );
                     }
                 }

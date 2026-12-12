@@ -23,8 +23,9 @@ fn secret_badge(status: &EmailStatusResponse, key: &str) -> (bool, String) {
         (
             true,
             format!(
-                r#"<span class="badge badge-published" style="font-size:11px;">AEAD Encrypted ({})</span>"#,
-                escape_html(preview)
+                r#"<span class="badge badge-published" style="font-size:11px;">AEAD Encrypted ({prev})</span> <button type="button" class="btn btn-secondary" style="padding:1px 6px;font-size:10.5px;min-height:auto;color:var(--oxide);" onclick="dpEmailClearSecret('{slot}')">Clear</button>"#,
+                prev = escape_html(preview),
+                slot = escape_html(key),
             ),
         )
     } else {
@@ -74,9 +75,17 @@ pub fn render_settings_email_view(
         r#"<div style="padding:12px 16px;margin-bottom:20px;background:var(--paper-raised);border:1px solid var(--ochre);border-left:4px solid var(--ochre);font-size:13px;">
             <strong style="color:var(--ink);">Automatic Staging Log-Only Guard Active</strong> &mdash;
             This staging clone is locked to <code>log_only</code> by Daypress Pro so staging tests can never send real emails to clients. Change delivery mode from Daypress Pro Site Settings if needed.
-        </div>"#
+        </div>"#.to_string()
+    } else if agency.available && agency.delivery_mode != "live" {
+        format!(
+            r#"<div style="padding:12px 16px;margin-bottom:20px;background:var(--paper-raised);border:1px solid var(--ochre);border-left:4px solid var(--ochre);font-size:13px;">
+            <strong style="color:var(--ink);">Daypress Pro Safety Ceiling Active ({mode})</strong> &mdash;
+            Your agency control plane currently caps this site at <code>{mode}</code>. You may tighten delivery mode here, or raise it to <code>live</code> from Daypress Pro Site Settings.
+        </div>"#,
+            mode = escape_html(&agency.delivery_mode)
+        )
     } else {
-        ""
+        String::new()
     };
 
     let agency_info_html = if agency.available {
@@ -112,13 +121,39 @@ pub fn render_settings_email_view(
     let (_, ses_pw_badge) = secret_badge(status, EMAIL_SECRET_SES_SMTP_PASSWORD);
     let (_, smtp_pw_badge) = secret_badge(status, EMAIL_SECRET_SMTP_PASSWORD);
 
-    let src_agency_chk = if cfg.source != "custom" { "checked" } else { "" };
-    let src_custom_chk = if cfg.source == "custom" { "checked" } else { "" };
+    let src_agency_chk = if cfg.source != "custom" {
+        "checked"
+    } else {
+        ""
+    };
+    let src_custom_chk = if cfg.source == "custom" {
+        "checked"
+    } else {
+        ""
+    };
 
     let prov_sel = |p: &str| if cfg.provider == p { "selected" } else { "" };
-    let mode_sel = |m: &str| if cfg.delivery_mode == m { "selected" } else { "" };
-    let sec_sel = |s: &str| if cfg.smtp_security == s { "selected" } else { "" };
-    let ses_mode_sel = |m: &str| if cfg.ses_auth_mode == m { "selected" } else { "" };
+    let mode_sel = |m: &str| {
+        if cfg.delivery_mode == m {
+            "selected"
+        } else {
+            ""
+        }
+    };
+    let sec_sel = |s: &str| {
+        if cfg.smtp_security == s {
+            "selected"
+        } else {
+            ""
+        }
+    };
+    let ses_mode_sel = |m: &str| {
+        if cfg.ses_auth_mode == m {
+            "selected"
+        } else {
+            ""
+        }
+    };
 
     let mut queue_rows = String::new();
     for q in queue {
@@ -146,7 +181,9 @@ pub fn render_settings_email_view(
                 )
             })
             .unwrap_or_default();
-        let actions_html = if matches!(q.status.as_str(), "pending" | "dead_letter") && !q.body_wiped {
+        let actions_html = if matches!(q.status.as_str(), "pending" | "dead_letter")
+            && !q.body_wiped
+        {
             format!(
                 r#"<button type="button" class="btn btn-secondary" style="padding:3px 8px;font-size:11.5px;" onclick="dpEmailRetryJob({})">Retry</button>
                    <button type="button" class="btn btn-secondary" style="padding:3px 8px;font-size:11.5px;color:var(--oxide);" onclick="dpEmailCancelJob({})">Cancel</button>"#,
@@ -574,6 +611,21 @@ pub fn render_settings_email_view(
                     setTimeout(() => window.location.reload(), 450);
                 }} else {{
                     showToast(data.message || data.error || 'Failed to save email settings', true);
+                }}
+            }}
+
+            async function dpEmailClearSecret(slot) {{
+                const res = await fetch('/wp-json/daypress/v1/email/settings', {{
+                    method: 'POST',
+                    headers: {{ 'Content-Type': 'application/json' }},
+                    body: JSON.stringify({{ clear_secrets: [slot] }})
+                }});
+                const data = await res.json().catch(() => ({{}}));
+                if (res.ok) {{
+                    showToast('Cleared encrypted secret: ' + slot);
+                    setTimeout(() => window.location.reload(), 350);
+                }} else {{
+                    showToast(data.message || data.error || 'Failed to clear secret', true);
                 }}
             }}
 

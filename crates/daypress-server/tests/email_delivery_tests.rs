@@ -79,9 +79,12 @@ async fn spawn_mock_provider(
         let rem = st.fail_first_n.load(Ordering::SeqCst);
         if rem > 0 {
             st.fail_first_n.fetch_sub(1, Ordering::SeqCst);
-            let code = StatusCode::from_u16(st.fail_status)
-                .unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
-            return (code, Json(json!({ "error": "simulated transient failure" })));
+            let code =
+                StatusCode::from_u16(st.fail_status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
+            return (
+                code,
+                Json(json!({ "error": "simulated transient failure" })),
+            );
         }
         (StatusCode::OK, Json(st.response_body.clone()))
     }
@@ -156,7 +159,10 @@ async fn test_all_native_http_transports_postmark_resend_and_ses_sigv4() {
         let cap = pm_reqs.lock().unwrap();
         assert_eq!(cap.len(), 1);
         assert_eq!(
-            cap[0].headers.get("x-postmark-server-token").map(String::as_str),
+            cap[0]
+                .headers
+                .get("x-postmark-server-token")
+                .map(String::as_str),
             Some("pm-secret-token-987654")
         );
         assert_eq!(cap[0].body["MessageStream"], "transactional");
@@ -164,8 +170,7 @@ async fn test_all_native_http_transports_postmark_resend_and_ses_sigv4() {
     }
 
     // 2. Resend Native HTTP API
-    let (rs_base, rs_reqs) =
-        spawn_mock_provider(0, 503, json!({ "id": "re_msg_42" })).await;
+    let (rs_base, rs_reqs) = spawn_mock_provider(0, 503, json!({ "id": "re_msg_42" })).await;
     save_site_email_settings(
         &db,
         &UpdateEmailSettingsRequest {
@@ -643,10 +648,9 @@ async fn test_refreshed_form_email_admin_ui_form_builder_badge_and_mcp_tools() {
         .await
         .unwrap();
     assert_eq!(submit_res.status(), StatusCode::OK);
-    let submit_val: Value = serde_json::from_slice(
-        &to_bytes(submit_res.into_body(), 1024 * 1024).await.unwrap(),
-    )
-    .unwrap();
+    let submit_val: Value =
+        serde_json::from_slice(&to_bytes(submit_res.into_body(), 1024 * 1024).await.unwrap())
+            .unwrap();
     assert_eq!(submit_val["email_status"], "sent");
     let entry_id = submit_val["entry_id"].as_i64().unwrap();
 
@@ -682,19 +686,20 @@ async fn test_refreshed_form_email_admin_ui_form_builder_badge_and_mcp_tools() {
     }];
     let mut data_map = serde_json::Map::new();
     data_map.insert("full_name".into(), json!("Jan Jansen"));
-    let (att_html, att_text) = daypress_server::api::daypress_v1::forms::build_form_notification_email_bodies(
-        "OnlyForward Site",
-        "https://client.onlyforward.daypress.dev",
-        &form_rec,
-        &fields,
-        entry_id,
-        &data_map,
-        &atts,
-        "/offerte/",
-        Some(9),
-        &serde_json::Map::new(),
-        Some("jan@bedrijf.nl"),
-    );
+    let (att_html, att_text) =
+        daypress_server::api::daypress_v1::forms::build_form_notification_email_bodies(
+            "OnlyForward Site",
+            "https://client.onlyforward.daypress.dev",
+            &form_rec,
+            &fields,
+            entry_id,
+            &data_map,
+            &atts,
+            "/offerte/",
+            Some(9),
+            &serde_json::Map::new(),
+            Some("jan@bedrijf.nl"),
+        );
     let expected_vault_link = format!(
         "https://client.onlyforward.daypress.dev/d-admin/forms/attachment/{entry_id}/offerte-plan.pdf"
     );
@@ -905,9 +910,144 @@ async fn test_staging_guard_and_30d_gdpr_log_pruner() {
 
     let logs = db.list_email_logs_full(50).unwrap();
     assert!(!logs.iter().any(|l| l.recipient == "aged@example.com"));
-    assert!(logs.iter().any(|l| l.recipient == "real-client@example.com"));
+    assert!(logs
+        .iter()
+        .any(|l| l.recipient == "real-client@example.com"));
 
     drop(app);
     drop(db);
     let _ = std::fs::remove_file(&tmp_db_path);
+}
+
+#[tokio::test]
+async fn test_agency_safety_ceiling_postmark_error_code_and_quoted_from() {
+    let _env_guard = env_lock().lock().await;
+    struct ClearAgencyEnv;
+    impl Drop for ClearAgencyEnv {
+        fn drop(&mut self) {
+            for k in [
+                "DAYPRESS_AGENCY_EMAIL_ENABLED",
+                "DAYPRESS_AGENCY_EMAIL_PROVIDER",
+                "DAYPRESS_AGENCY_EMAIL_DELIVERY_MODE",
+                "DAYPRESS_AGENCY_EMAIL_CATCH_ALL_TO",
+                "DAYPRESS_AGENCY_POSTMARK_TOKEN",
+                "DAYPRESS_AGENCY_POSTMARK_ENDPOINT",
+                "DAYPRESS_ALLOW_LOCAL_EMAIL_ENDPOINTS",
+            ] {
+                std::env::remove_var(k);
+            }
+        }
+    }
+    let _clear = ClearAgencyEnv;
+
+    let db = Database::new_in_memory().expect("in-memory db");
+    let (mock_base, reqs) = spawn_mock_provider(
+        0,
+        503,
+        json!({ "MessageID": "pm-ceiling-1", "ErrorCode": 0 }),
+    )
+    .await;
+
+    // 1. Multi-tenant Agency Pro mode blocks loopback SSRF override unless explicitly opted in
+    std::env::set_var("DAYPRESS_AGENCY_EMAIL_ENABLED", "1");
+    std::env::set_var("DAYPRESS_AGENCY_EMAIL_PROVIDER", "postmark");
+    std::env::set_var("DAYPRESS_AGENCY_POSTMARK_TOKEN", "pm-agency-tok");
+    std::env::set_var(
+        "DAYPRESS_AGENCY_POSTMARK_ENDPOINT",
+        format!("{mock_base}/email"),
+    );
+    std::env::set_var("DAYPRESS_AGENCY_EMAIL_DELIVERY_MODE", "log_only");
+
+    let ssrf_res = save_site_email_settings(
+        &db,
+        &UpdateEmailSettingsRequest {
+            postmark_endpoint: Some("http://127.0.0.1:9000/internal/secrets".into()),
+            ..Default::default()
+        },
+    );
+    assert!(
+        ssrf_res.is_err(),
+        "Multi-tenant Pro pod must block loopback SSRF endpoint override"
+    );
+
+    // 2. Site tries to escalate Agency `log_only` to `live` -> MUST stay capped at `log_only`!
+    let status = save_site_email_settings(
+        &db,
+        &UpdateEmailSettingsRequest {
+            delivery_mode: Some("live".into()),
+            from_name: Some("Bus Whisky B.V., (NL)".into()),
+            from_email: Some("noreply@buswhisky.nl".into()),
+            ..Default::default()
+        },
+    )
+    .expect("save site settings");
+    assert_eq!(
+        status.delivery_mode, "log_only",
+        "Core site setting must NOT bypass Daypress Pro log_only safety ceiling"
+    );
+
+    let out_logged = send_test_email_sync(&db, Some("client@external.nl"), None)
+        .await
+        .expect("send in capped log_only");
+    assert_eq!(out_logged.status, "logged_only");
+    assert_eq!(reqs.lock().unwrap().len(), 0);
+
+    // 3. Agency raises ceiling to `catch_all` -> Core `live` stays capped at `catch_all`, AND quotes From name!
+    std::env::set_var("DAYPRESS_AGENCY_EMAIL_DELIVERY_MODE", "catch_all");
+    std::env::set_var("DAYPRESS_AGENCY_EMAIL_CATCH_ALL_TO", "qa@onlyforward.nl");
+    let out_ca = send_test_email_sync(&db, Some("client@external.nl"), None)
+        .await
+        .expect("send in catch_all ceiling");
+    assert!(out_ca.success);
+    assert_eq!(out_ca.status, "intercepted");
+    assert_eq!(out_ca.effective_recipient, "qa@onlyforward.nl");
+    {
+        let cap = reqs.lock().unwrap();
+        assert_eq!(cap.len(), 1);
+        assert_eq!(
+            cap[0].body["From"],
+            "\"Bus Whisky B.V., (NL)\" <noreply@buswhisky.nl>"
+        );
+    }
+
+    // 4. Core CAN tighten `catch_all` -> `log_only`
+    let tighter = save_site_email_settings(
+        &db,
+        &UpdateEmailSettingsRequest {
+            delivery_mode: Some("log_only".into()),
+            ..Default::default()
+        },
+    )
+    .expect("tighten to log_only");
+    assert_eq!(tighter.delivery_mode, "log_only");
+
+    // 5. Postmark HTTP 200 with non-zero ErrorCode must fail explicitly
+    let (err_base, _) = spawn_mock_provider(
+        0,
+        503,
+        json!({ "ErrorCode": 406, "Message": "Inactive recipient" }),
+    )
+    .await;
+    std::env::set_var("DAYPRESS_AGENCY_EMAIL_DELIVERY_MODE", "live");
+    std::env::set_var(
+        "DAYPRESS_AGENCY_POSTMARK_ENDPOINT",
+        format!("{err_base}/email"),
+    );
+    save_site_email_settings(
+        &db,
+        &UpdateEmailSettingsRequest {
+            delivery_mode: Some("live".into()),
+            ..Default::default()
+        },
+    )
+    .expect("set live");
+    let err_out = send_test_email_sync(&db, Some("bounced@example.com"), None)
+        .await
+        .expect("postmark errorcode outcome");
+    assert!(!err_out.success);
+    assert!(err_out
+        .error
+        .as_deref()
+        .unwrap_or("")
+        .contains("ErrorCode 406"));
 }

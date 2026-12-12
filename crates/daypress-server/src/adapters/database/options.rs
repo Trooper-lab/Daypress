@@ -891,9 +891,9 @@ impl crate::ports::output::OptionRepository for Database {
             ))
             .map_err(|e| DomainError::Validation(e.to_string()))
         });
-        let outcome = handle
-            .join()
-            .map_err(|_| DomainError::Internal("Test email worker thread panicked".to_string()))??;
+        let outcome = handle.join().map_err(|_| {
+            DomainError::Internal("Test email worker thread panicked".to_string())
+        })??;
         serde_json::to_value(outcome).map_err(|e| DomainError::Internal(e.to_string()))
     }
 }

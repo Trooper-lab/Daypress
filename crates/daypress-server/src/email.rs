@@ -17,7 +17,7 @@ use chrono::Utc;
 use hmac::{Hmac, Mac};
 use lettre::message::{header::ContentType, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp::authentication::Credentials;
-use lettre::{AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
+use lettre::{Address, AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
@@ -235,9 +235,9 @@ pub struct AgencyRelaySummary {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmailStatusResponse {
     pub ready: bool,
-    pub effective_source: String,   // "agency" | "custom" | "env" | "none"
+    pub effective_source: String, // "agency" | "custom" | "env" | "none"
     pub effective_provider: String, // "postmark" | "resend" | "ses" | "smtp" | "none"
-    pub delivery_mode: String,      // "live" | "catch_all" | "log_only"
+    pub delivery_mode: String,    // "live" | "catch_all" | "log_only"
     pub staging_guard: bool,
     pub effective_from_email: String,
     pub effective_from_name: String,
@@ -394,21 +394,78 @@ fn normalize_smtp_security(raw: &str) -> String {
     }
 }
 
+fn is_blocked_endpoint_host(host: &str, multi_tenant_hosted: bool) -> bool {
+    let h = host
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if h.is_empty() {
+        return true;
+    }
+    if h == "metadata.google.internal"
+        || h == "metadata.goog"
+        || h == "metadata"
+        || h.ends_with(".internal")
+    {
+        return true;
+    }
+    if let Ok(ip) = h.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(v4) => {
+                if v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast() {
+                    return true;
+                }
+                if multi_tenant_hosted && (v4.is_loopback() || v4.is_private()) {
+                    return true;
+                }
+            }
+            std::net::IpAddr::V6(v6) => {
+                let segs = v6.segments();
+                let is_unique_local = (segs[0] & 0xfe00) == 0xfc00;
+                let is_link_local = (segs[0] & 0xffc0) == 0xfe80;
+                if is_link_local || v6.is_unspecified() || h == "fd00:ec2::254" {
+                    return true;
+                }
+                if let Some(mapped) = v6.to_ipv4_mapped() {
+                    if mapped.is_link_local()
+                        || mapped.is_unspecified()
+                        || (multi_tenant_hosted && (mapped.is_loopback() || mapped.is_private()))
+                    {
+                        return true;
+                    }
+                }
+                if multi_tenant_hosted && (v6.is_loopback() || is_unique_local) {
+                    return true;
+                }
+            }
+        }
+    } else if multi_tenant_hosted
+        && (h == "localhost" || h.ends_with(".localhost") || h.ends_with(".local"))
+    {
+        return true;
+    }
+    false
+}
+
 fn validate_endpoint_url(raw: &str, default_url: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Ok(default_url.to_string());
     }
-    let lower = trimmed.to_ascii_lowercase();
-    if !(lower.starts_with("https://") || lower.starts_with("http://")) {
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| "Email API endpoint must be a valid https:// or http:// URL".to_string())?;
+    if !matches!(parsed.scheme(), "https" | "http") {
         return Err("Email API endpoint must start with https:// or http://".to_string());
     }
-    // Block cloud instance metadata SSRF targets
-    if lower.contains("169.254.169.254")
-        || lower.contains("metadata.google.internal")
-        || lower.contains("metadata.goog")
-    {
-        return Err("Blocked cloud metadata endpoint URL".to_string());
+    let Some(host) = parsed.host_str() else {
+        return Err("Email API endpoint is missing a hostname".to_string());
+    };
+    let multi_tenant_hosted = env_flag("DAYPRESS_AGENCY_EMAIL_ENABLED")
+        && !env_flag("DAYPRESS_ALLOW_LOCAL_EMAIL_ENDPOINTS");
+    if is_blocked_endpoint_host(host, multi_tenant_hosted) {
+        return Err("Blocked internal or cloud metadata endpoint URL".to_string());
     }
     Ok(trimmed.to_string())
 }
@@ -544,6 +601,7 @@ pub fn save_site_email_settings(
     if let Some(ref reg) = req.ses_region {
         let clean: String = reg
             .trim()
+            .to_ascii_lowercase()
             .chars()
             .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
             .collect();
@@ -628,8 +686,7 @@ pub fn save_site_email_settings(
         ("daypress_ses_smtp_password", EMAIL_SECRET_SES_SMTP_PASSWORD),
     ] {
         if let Ok(Some(legacy_val)) = db.get_option(legacy_opt) {
-            if !legacy_val.trim().is_empty()
-                && db.get_secret(secret_slot).ok().flatten().is_none()
+            if !legacy_val.trim().is_empty() && db.get_secret(secret_slot).ok().flatten().is_none()
             {
                 let _ = db.set_secret(secret_slot, legacy_val.trim());
             }
@@ -644,7 +701,10 @@ pub fn save_site_email_settings(
     Ok(get_email_status(db))
 }
 
-fn inspect_agency_relay_env(settings_title: &str, settings_email: &str) -> (AgencyRelaySummary, ResolvedTransport) {
+fn inspect_agency_relay_env(
+    settings_title: &str,
+    settings_email: &str,
+) -> (AgencyRelaySummary, ResolvedTransport) {
     let staging_guard = env_flag("DAYPRESS_STAGING_EMAIL_GUARD");
     let agency_enabled = env_flag("DAYPRESS_AGENCY_EMAIL_ENABLED")
         || env_value("DAYPRESS_AGENCY_EMAIL_PROVIDER").is_some()
@@ -702,8 +762,10 @@ fn inspect_agency_relay_env(settings_title: &str, settings_email: &str) -> (Agen
             None => ResolvedTransport::None,
         },
         "ses" => {
-            let region =
-                env_value("DAYPRESS_AGENCY_SES_REGION").unwrap_or_else(|| "eu-west-1".to_string());
+            let region = env_value("DAYPRESS_AGENCY_SES_REGION")
+                .map(|r| r.trim().to_ascii_lowercase())
+                .filter(|r| !r.is_empty())
+                .unwrap_or_else(|| "eu-west-1".to_string());
             let auth_mode = env_value("DAYPRESS_AGENCY_SES_AUTH_MODE")
                 .map(|v| v.trim().to_ascii_lowercase())
                 .unwrap_or_else(|| {
@@ -720,7 +782,10 @@ fn inspect_agency_relay_env(settings_title: &str, settings_email: &str) -> (Agen
                 ) {
                     (Some(ak), Some(sk)) => ResolvedTransport::SesSigV4 {
                         endpoint: env_value("DAYPRESS_AGENCY_SES_ENDPOINT").unwrap_or_else(|| {
-                            format!("https://email.{}.amazonaws.com/v2/email/outbound-emails", region.trim())
+                            format!(
+                                "https://email.{}.amazonaws.com/v2/email/outbound-emails",
+                                region.trim()
+                            )
                         }),
                         region,
                         access_key_id: ak,
@@ -852,9 +917,9 @@ fn resolve_custom_transport(
         },
         "ses" => {
             let region = if site_cfg.ses_region.trim().is_empty() {
-                "eu-west-1"
+                "eu-west-1".to_string()
             } else {
-                site_cfg.ses_region.trim()
+                site_cfg.ses_region.trim().to_ascii_lowercase()
             };
             if site_cfg.ses_auth_mode.eq_ignore_ascii_case("smtp") {
                 let pass = secret(EMAIL_SECRET_SES_SMTP_PASSWORD)
@@ -964,9 +1029,7 @@ fn resolve_standalone_env_transport(
         }
     }
 
-    if pref == "ses"
-        || (pref.is_empty() && env_value("DAYPRESS_SES_ACCESS_KEY_ID").is_some())
-    {
+    if pref == "ses" || (pref.is_empty() && env_value("DAYPRESS_SES_ACCESS_KEY_ID").is_some()) {
         let region = env_value("DAYPRESS_SES_REGION").unwrap_or_else(|| "us-east-1".to_string());
         if let (Some(ak), Some(sk)) = (
             env_value("DAYPRESS_SES_ACCESS_KEY_ID"),
@@ -1036,10 +1099,13 @@ fn resolve_standalone_env_transport(
     None
 }
 
-fn resolve_effective_email_runtime(db: &Database) -> (EffectiveEmailRuntime, AgencyRelaySummary, SiteEmailSettings) {
+fn resolve_effective_email_runtime(
+    db: &Database,
+) -> (EffectiveEmailRuntime, AgencyRelaySummary, SiteEmailSettings) {
     let settings = db.get_settings().unwrap_or_default();
     let site_cfg = load_site_email_settings(db);
-    let (agency_summary, agency_transport) = inspect_agency_relay_env(&settings.title, &settings.email);
+    let (agency_summary, agency_transport) =
+        inspect_agency_relay_env(&settings.title, &settings.email);
 
     let from_email = if !site_cfg.from_email.trim().is_empty() {
         site_cfg.from_email.trim().to_string()
@@ -1074,12 +1140,29 @@ fn resolve_effective_email_runtime(db: &Database) -> (EffectiveEmailRuntime, Age
     };
 
     let staging_guard = agency_summary.staging_guard;
+    let mode_rank = |m: &str| match m {
+        "log_only" => 2u8,
+        "catch_all" => 1u8,
+        _ => 0u8,
+    };
     let delivery_mode = if staging_guard {
         "log_only".to_string()
+    } else if agency_summary.available {
+        // Daypress Pro enforces the site-level delivery safety ceiling:
+        // a site admin may tighten (live -> catch_all -> log_only), never loosen above Agency Pro's mode.
+        let agency_mode = normalize_delivery_mode(&agency_summary.delivery_mode, false);
+        if site_cfg.delivery_mode != "inherit" {
+            let site_req = normalize_delivery_mode(&site_cfg.delivery_mode, false);
+            if mode_rank(&site_req) >= mode_rank(&agency_mode) {
+                site_req
+            } else {
+                agency_mode
+            }
+        } else {
+            agency_mode
+        }
     } else if site_cfg.delivery_mode != "inherit" {
         normalize_delivery_mode(&site_cfg.delivery_mode, false)
-    } else if agency_summary.available {
-        agency_summary.delivery_mode.clone()
     } else if let Some(env_mode) = env_value("DAYPRESS_EMAIL_DELIVERY_MODE") {
         normalize_delivery_mode(&env_mode, false)
     } else if env_value("DAYPRESS_EMAIL_TRANSPORT")
@@ -1248,12 +1331,39 @@ pub fn html_to_text(html: &str) -> String {
 
 fn format_from_header(from_name: &str, from_email: &str) -> String {
     let clean_email = sanitize_header_value(from_email);
-    let clean_name = sanitize_header_value(from_name).replace(['<', '>', '"'], "");
+    let clean_name = sanitize_header_value(from_name);
     if clean_name.is_empty() {
-        clean_email
+        return clean_email;
+    }
+    let needs_quotes = clean_name.chars().any(|c| {
+        matches!(
+            c,
+            '(' | ')' | '<' | '>' | '@' | ',' | ';' | ':' | '\\' | '"' | '.' | '[' | ']'
+        )
+    });
+    if needs_quotes {
+        let escaped = clean_name.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{escaped}\" <{clean_email}>")
     } else {
         format!("{clean_name} <{clean_email}>")
     }
+}
+
+fn inject_catch_all_banner_html(body_html: &str, banner_html: &str) -> String {
+    let lower = body_html.to_ascii_lowercase();
+    if let Some(body_pos) = lower.find("<body") {
+        if let Some(rel_end) = lower[body_pos..].find('>') {
+            let insert_at = body_pos + rel_end + 1;
+            if body_html.is_char_boundary(insert_at) {
+                let mut out = String::with_capacity(body_html.len() + banner_html.len());
+                out.push_str(&body_html[..insert_at]);
+                out.push_str(banner_html);
+                out.push_str(&body_html[insert_at..]);
+                return out;
+            }
+        }
+    }
+    format!("{banner_html}{body_html}")
 }
 
 fn parse_recipient_list(to: &str) -> Result<Vec<String>, String> {
@@ -1282,16 +1392,28 @@ fn build_message(
     body_html: &str,
     body_text: &str,
 ) -> Result<Message, String> {
-    let from_str = format_from_header(from_name, from_email);
-    let from: Mailbox = from_str
+    let clean_email = sanitize_header_value(from_email);
+    let addr: Address = clean_email
         .parse()
         .map_err(|e| format!("Invalid sender address '{from_email}': {e}"))?;
+    let clean_name = sanitize_header_value(from_name);
+    let from = Mailbox::new(
+        if clean_name.is_empty() {
+            None
+        } else {
+            Some(clean_name)
+        },
+        addr,
+    );
 
     let mut builder = Message::builder()
         .from(from)
         .subject(sanitize_header_value(subject));
 
-    if let Some(rt) = reply_to.map(sanitize_header_value).filter(|s| !s.is_empty()) {
+    if let Some(rt) = reply_to
+        .map(sanitize_header_value)
+        .filter(|s| !s.is_empty())
+    {
         if is_valid_single_email(&rt) {
             if let Ok(rt_mb) = rt.parse::<Mailbox>() {
                 builder = builder.reply_to(rt_mb);
@@ -1338,7 +1460,10 @@ struct TransportDeliveryError {
     permanent: bool,
 }
 
-async fn deliver_smtp(cfg: &EmailConfig, message: Message) -> Result<Option<String>, TransportDeliveryError> {
+async fn deliver_smtp(
+    cfg: &EmailConfig,
+    message: Message,
+) -> Result<Option<String>, TransportDeliveryError> {
     let host = cfg.smtp_host.as_str();
     let builder = match cfg.encryption.as_str() {
         "tls" | "ssl" => AsyncSmtpTransport::<Tokio1Executor>::relay(host),
@@ -1407,7 +1532,10 @@ async fn deliver_postmark(
         "TextBody": body_text,
         "MessageStream": stream,
     });
-    if let Some(rt) = reply_to.map(sanitize_header_value).filter(|s| !s.is_empty()) {
+    if let Some(rt) = reply_to
+        .map(sanitize_header_value)
+        .filter(|s| !s.is_empty())
+    {
         if let Some(obj) = payload.as_object_mut() {
             obj.insert("ReplyTo".to_string(), serde_json::Value::String(rt));
         }
@@ -1427,10 +1555,25 @@ async fn deliver_postmark(
     let status = resp.status();
     let body_str = resp.text().await.unwrap_or_default();
     if status.is_success() {
-        let msg_id = serde_json::from_str::<serde_json::Value>(&body_str)
-            .ok()
-            .and_then(|v| v.get("MessageID").and_then(|m| m.as_str()).map(ToString::to_string));
-        Ok(msg_id)
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&body_str) {
+            let err_code = v.get("ErrorCode").and_then(|c| c.as_i64()).unwrap_or(0);
+            if err_code != 0 {
+                let msg = v
+                    .get("Message")
+                    .and_then(|m| m.as_str())
+                    .unwrap_or("Postmark rejected message");
+                return Err(TransportDeliveryError {
+                    message: format!("Postmark ErrorCode {err_code}: {msg}"),
+                    permanent: true,
+                });
+            }
+            let msg_id = v
+                .get("MessageID")
+                .and_then(|m| m.as_str())
+                .map(ToString::to_string);
+            return Ok(msg_id);
+        }
+        Ok(None)
     } else {
         let detail: String = body_str.chars().take(240).collect();
         let permanent = matches!(status.as_u16(), 400 | 401 | 403 | 404 | 422);
@@ -1465,7 +1608,10 @@ async fn deliver_resend(
         "html": body_html,
         "text": body_text,
     });
-    if let Some(rt) = reply_to.map(sanitize_header_value).filter(|s| !s.is_empty()) {
+    if let Some(rt) = reply_to
+        .map(sanitize_header_value)
+        .filter(|s| !s.is_empty())
+    {
         if let Some(obj) = payload.as_object_mut() {
             obj.insert("reply_to".to_string(), serde_json::json!([rt]));
         }
@@ -1486,7 +1632,11 @@ async fn deliver_resend(
     if status.is_success() {
         let msg_id = serde_json::from_str::<serde_json::Value>(&body_str)
             .ok()
-            .and_then(|v| v.get("id").and_then(|m| m.as_str()).map(ToString::to_string));
+            .and_then(|v| {
+                v.get("id")
+                    .and_then(|m| m.as_str())
+                    .map(ToString::to_string)
+            });
         Ok(msg_id)
     } else {
         let detail: String = body_str.chars().take(240).collect();
@@ -1528,14 +1678,17 @@ pub(crate) fn compute_aws_sigv4_headers(
     }
     let payload_hash = sha256_hex_bytes(payload);
     let content_type = "application/json";
+    let host_lc = host.trim().to_ascii_lowercase();
+    let region_lc = region.trim().to_ascii_lowercase();
     let canonical_headers = format!(
-        "content-type:{content_type}\nhost:{host}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
+        "content-type:{content_type}\nhost:{host_lc}\nx-amz-content-sha256:{payload_hash}\nx-amz-date:{amz_date}\n"
     );
     let signed_headers = "content-type;host;x-amz-content-sha256;x-amz-date";
-    let canonical_request =
-        format!("{method}\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}");
+    let canonical_request = format!(
+        "{method}\n{canonical_uri}\n\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+    );
 
-    let credential_scope = format!("{date_stamp}/{region}/{service}/aws4_request");
+    let credential_scope = format!("{date_stamp}/{region_lc}/{service}/aws4_request");
     let string_to_sign = format!(
         "AWS4-HMAC-SHA256\n{amz_date}\n{credential_scope}\n{}",
         sha256_hex_bytes(canonical_request.as_bytes())
@@ -1543,7 +1696,7 @@ pub(crate) fn compute_aws_sigv4_headers(
 
     let k_secret = format!("AWS4{secret_access_key}");
     let k_date = hmac_sha256_bytes(k_secret.as_bytes(), date_stamp.as_bytes())?;
-    let k_region = hmac_sha256_bytes(&k_date, region.as_bytes())?;
+    let k_region = hmac_sha256_bytes(&k_date, region_lc.as_bytes())?;
     let k_service = hmac_sha256_bytes(&k_region, service.as_bytes())?;
     let k_signing = hmac_sha256_bytes(&k_service, b"aws4_request")?;
     let sig_bytes = hmac_sha256_bytes(&k_signing, string_to_sign.as_bytes())?;
@@ -1561,13 +1714,19 @@ fn parse_host_and_uri(endpoint: &str) -> Result<(String, String), String> {
         .or_else(|| endpoint.strip_prefix("http://"))
         .ok_or_else(|| "SES endpoint must start with https:// or http://".to_string())?;
     let (host, path) = match without_scheme.split_once('/') {
-        Some((h, p)) => (h.to_string(), format!("/{}", p.split('?').next().unwrap_or(p))),
-        None => (without_scheme.to_string(), "/v2/email/outbound-emails".to_string()),
+        Some((h, p)) => (
+            h.to_string(),
+            format!("/{}", p.split('?').next().unwrap_or(p)),
+        ),
+        None => (
+            without_scheme.to_string(),
+            "/v2/email/outbound-emails".to_string(),
+        ),
     };
     if host.trim().is_empty() {
         return Err("SES endpoint host is empty".to_string());
     }
-    Ok((host, path))
+    Ok((host.to_ascii_lowercase(), path))
 }
 
 async fn deliver_ses_sigv4(
@@ -1590,12 +1749,11 @@ async fn deliver_ses_sigv4(
             endpoint.trim_end_matches('/')
         )
     };
-    let (host, canonical_uri) = parse_host_and_uri(&full_endpoint).map_err(|m| {
-        TransportDeliveryError {
+    let (host, canonical_uri) =
+        parse_host_and_uri(&full_endpoint).map_err(|m| TransportDeliveryError {
             message: m,
             permanent: true,
-        }
-    })?;
+        })?;
 
     let mut payload = serde_json::json!({
         "FromEmailAddress": from_header,
@@ -1612,7 +1770,10 @@ async fn deliver_ses_sigv4(
             }
         }
     });
-    if let Some(rt) = reply_to.map(sanitize_header_value).filter(|s| !s.is_empty()) {
+    if let Some(rt) = reply_to
+        .map(sanitize_header_value)
+        .filter(|s| !s.is_empty())
+    {
         if let Some(obj) = payload.as_object_mut() {
             obj.insert("ReplyToAddresses".to_string(), serde_json::json!([rt]));
         }
@@ -1761,18 +1922,98 @@ async fn execute_single_attempt(
     }
 
     // 3. Apply Catch-All / Intercept safety rewrite if active
-    let (effective_to_list, effective_recipient_str, effective_subject, effective_html, effective_text, success_status) =
-        if rt.delivery_mode == "catch_all" {
-            let intercept_target = rt.catch_all_to.trim();
-            if !is_valid_single_email(intercept_target) {
-                let reason = "Catch-All delivery mode is active, but no valid Catch-All inbox address is configured. Refusing to send to real recipient.".to_string();
+    let (
+        effective_to_list,
+        effective_recipient_str,
+        effective_subject,
+        effective_html,
+        effective_text,
+        success_status,
+    ) = if rt.delivery_mode == "catch_all" {
+        let intercept_target = rt.catch_all_to.trim();
+        if !is_valid_single_email(intercept_target) {
+            let reason = "Catch-All delivery mode is active, but no valid Catch-All inbox address is configured. Refusing to send to real recipient.".to_string();
+            return (
+                EmailSendOutcome {
+                    success: false,
+                    status: "failed".to_string(),
+                    transport: transport_label,
+                    source: rt.source.clone(),
+                    delivery_mode: "catch_all".to_string(),
+                    recipient: msg.to.clone(),
+                    effective_recipient: String::new(),
+                    from_email,
+                    reply_to: reply_to_str,
+                    latency_ms: 0,
+                    provider_message_id: None,
+                    queue_id: None,
+                    error: Some(reason),
+                },
+                true,
+            );
+        }
+        let banner_html = format!(
+            r#"<div style="background:#fef3c7;border:1px solid #d9a42a;padding:10px 14px;margin-bottom:16px;font-family:monospace;font-size:12px;color:#16171a;"><strong>[DAYPRESS CATCH-ALL INTERCEPT]</strong> Original To: {} | Reply-To: {}</div>"#,
+            crate::templates::utils::escape_html(&msg.to),
+            crate::templates::utils::escape_html(if reply_to_str.is_empty() {
+                "-"
+            } else {
+                &reply_to_str
+            }),
+        );
+        let base_text = if msg.body_text.trim().is_empty() {
+            html_to_text(&msg.body_html)
+        } else {
+            msg.body_text.clone()
+        };
+        let banner_text = format!(
+            "[DAYPRESS CATCH-ALL INTERCEPT] Original To: {} | Reply-To: {}\n\n{}",
+            msg.to,
+            if reply_to_str.is_empty() {
+                "-"
+            } else {
+                &reply_to_str
+            },
+            base_text
+        );
+        let subj = format!(
+            "[CATCH-ALL -> {}] {}",
+            msg.to,
+            sanitize_header_value(&msg.subject)
+        );
+        (
+            vec![intercept_target.to_string()],
+            intercept_target.to_string(),
+            subj,
+            inject_catch_all_banner_html(&msg.body_html, &banner_html),
+            banner_text,
+            "intercepted".to_string(),
+        )
+    } else {
+        match parse_recipient_list(&msg.to) {
+            Ok(list) => {
+                let base_text = if msg.body_text.trim().is_empty() {
+                    html_to_text(&msg.body_html)
+                } else {
+                    msg.body_text.clone()
+                };
+                (
+                    list.clone(),
+                    list.join(", "),
+                    sanitize_header_value(&msg.subject),
+                    msg.body_html.clone(),
+                    base_text,
+                    "delivered".to_string(),
+                )
+            }
+            Err(e) => {
                 return (
                     EmailSendOutcome {
                         success: false,
                         status: "failed".to_string(),
                         transport: transport_label,
                         source: rt.source.clone(),
-                        delivery_mode: "catch_all".to_string(),
+                        delivery_mode: rt.delivery_mode.clone(),
                         recipient: msg.to.clone(),
                         effective_recipient: String::new(),
                         from_email,
@@ -1780,75 +2021,13 @@ async fn execute_single_attempt(
                         latency_ms: 0,
                         provider_message_id: None,
                         queue_id: None,
-                        error: Some(reason),
+                        error: Some(e),
                     },
                     true,
                 );
             }
-            let banner_html = format!(
-                r#"<div style="background:#fef3c7;border:1px solid #d9a42a;padding:10px 14px;margin-bottom:16px;font-family:monospace;font-size:12px;color:#16171a;"><strong>[DAYPRESS CATCH-ALL INTERCEPT]</strong> Original To: {} | Reply-To: {}</div>"#,
-                crate::templates::utils::escape_html(&msg.to),
-                crate::templates::utils::escape_html(if reply_to_str.is_empty() { "-" } else { &reply_to_str }),
-            );
-            let base_text = if msg.body_text.trim().is_empty() {
-                html_to_text(&msg.body_html)
-            } else {
-                msg.body_text.clone()
-            };
-            let banner_text = format!(
-                "[DAYPRESS CATCH-ALL INTERCEPT] Original To: {} | Reply-To: {}\n\n{}",
-                msg.to,
-                if reply_to_str.is_empty() { "-" } else { &reply_to_str },
-                base_text
-            );
-            let subj = format!("[CATCH-ALL -> {}] {}", msg.to, sanitize_header_value(&msg.subject));
-            (
-                vec![intercept_target.to_string()],
-                intercept_target.to_string(),
-                subj,
-                format!("{banner_html}{}", msg.body_html),
-                banner_text,
-                "intercepted".to_string(),
-            )
-        } else {
-            match parse_recipient_list(&msg.to) {
-                Ok(list) => {
-                    let base_text = if msg.body_text.trim().is_empty() {
-                        html_to_text(&msg.body_html)
-                    } else {
-                        msg.body_text.clone()
-                    };
-                    (
-                        list.clone(),
-                        list.join(", "),
-                        sanitize_header_value(&msg.subject),
-                        msg.body_html.clone(),
-                        base_text,
-                        "delivered".to_string(),
-                    )
-                }
-                Err(e) => {
-                    return (
-                        EmailSendOutcome {
-                            success: false,
-                            status: "failed".to_string(),
-                            transport: transport_label,
-                            source: rt.source.clone(),
-                            delivery_mode: rt.delivery_mode.clone(),
-                            recipient: msg.to.clone(),
-                            effective_recipient: String::new(),
-                            from_email,
-                            reply_to: reply_to_str,
-                            latency_ms: 0,
-                            provider_message_id: None,
-                            queue_id: None,
-                            error: Some(e),
-                        },
-                        true,
-                    );
-                }
-            }
-        };
+        }
+    };
 
     let from_header = format_from_header(&from_name, &from_email);
 
@@ -2067,11 +2246,9 @@ pub async fn send_transactional_email(db: &Database, msg: &EmailMessage) -> Resu
     if outcome.success {
         Ok(())
     } else if outcome.status == "not_sent" {
-        Err(AppError::BadRequest(
-            outcome
-                .error
-                .unwrap_or_else(|| "Email transport is not configured.".to_string()),
-        ))
+        Err(AppError::BadRequest(outcome.error.unwrap_or_else(|| {
+            "Email transport is not configured.".to_string()
+        })))
     } else {
         Err(AppError::Internal(
             outcome
@@ -2139,10 +2316,7 @@ pub async fn enqueue_and_dispatch_email(
         );
         record_outcome_log(db, &outcome, &msg.subject, category);
     } else {
-        let err_str = outcome
-            .error
-            .as_deref()
-            .unwrap_or("Email delivery failed");
+        let err_str = outcome.error.as_deref().unwrap_or("Email delivery failed");
         let new_q_status = db
             .mark_email_job_failed_or_retry(
                 job_id,
@@ -2212,10 +2386,7 @@ pub async fn execute_claimed_email_job(db: &Database, job: &ClaimedEmailJob) -> 
         );
         record_outcome_log(db, &outcome, &job.subject, &job.category);
     } else {
-        let err_str = outcome
-            .error
-            .as_deref()
-            .unwrap_or("Email delivery failed");
+        let err_str = outcome.error.as_deref().unwrap_or("Email delivery failed");
         let new_q_status = db
             .mark_email_job_failed_or_retry(
                 job.id,
@@ -2292,12 +2463,7 @@ pub fn dispatch_newsletter_email(db: &Database, mut msg: EmailMessage) -> Result
 
 /// Sends a clean non-blocking User Welcome email (never containing the password!) when a new
 /// user is provisioned and email delivery is configured.
-pub fn spawn_user_welcome_email(
-    db: &Database,
-    username: &str,
-    email: &str,
-    role: &str,
-) {
+pub fn spawn_user_welcome_email(db: &Database, username: &str, email: &str, role: &str) {
     let clean_email = email.trim().to_string();
     if !is_valid_single_email(&clean_email) || !is_email_configured(db) {
         return;
@@ -2419,14 +2585,30 @@ mod tests {
         let to_ok = parse_recipient_list("a@example.com, b@example.com").expect("valid list");
         let built = build_message(
             "site@example.com",
-            "Example Site",
+            "Bus Whisky B.V., (NL) — Café Éclair",
             Some("lead@client.nl"),
             &to_ok,
             "Hello\r\nInjected",
             "<p>Hi <b>there</b></p>",
             "",
         );
-        assert!(built.is_ok());
+        assert!(
+            built.is_ok(),
+            "Punctuated & UTF-8 display name must build cleanly: {:?}",
+            built.err()
+        );
+        assert_eq!(
+            format_from_header("Bus Whisky B.V., Inc.", "noreply@site.nl"),
+            "\"Bus Whisky B.V., Inc.\" <noreply@site.nl>"
+        );
+        assert_eq!(
+            format_from_header("OnlyForward", "noreply@site.nl"),
+            "OnlyForward <noreply@site.nl>"
+        );
+        assert_eq!(
+            inject_catch_all_banner_html("<!doctype html><html><body style=\"margin:0\"><p>Hi</p></body></html>", "<div>BANNER</div>"),
+            "<!doctype html><html><body style=\"margin:0\"><div>BANNER</div><p>Hi</p></body></html>"
+        );
         assert_eq!(html_to_text("<p>Hi <b>there</b></p>"), "Hi there");
 
         assert!(parse_recipient_list("not-an-address").is_err());
@@ -2439,9 +2621,9 @@ mod tests {
         let payload = br#"{"FromEmailAddress":"noreply@example.com"}"#;
         let (auth, hash, date) = compute_aws_sigv4_headers(
             "POST",
-            "email.eu-west-1.amazonaws.com",
+            "EMAIL.EU-WEST-1.AMAZONAWS.COM",
             "/v2/email/outbound-emails",
-            "eu-west-1",
+            "EU-WEST-1",
             "ses",
             "AKIAIOSFODNN7EXAMPLE",
             "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
@@ -2451,18 +2633,37 @@ mod tests {
         .expect("sigv4");
         assert_eq!(date, "20261212T033000Z");
         assert_eq!(hash.len(), 64);
-        assert!(auth.starts_with(
-            "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261212/eu-west-1/ses/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature="
-        ));
-        let sig_hex = auth.rsplit("Signature=").next().unwrap_or("");
-        assert_eq!(sig_hex.len(), 64);
-        assert!(sig_hex.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(
+            auth,
+            "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261212/eu-west-1/ses/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=7e4d735f270a7a3abaeb4c5352c0ba2d7ee0809d84009c8eb821962cc15f3bbd"
+        );
     }
 
     #[test]
-    fn blocks_cloud_metadata_ssrf_endpoint_override() {
-        assert!(validate_endpoint_url("http://169.254.169.254/latest/meta-data", "https://api.resend.com/emails").is_err());
-        assert!(validate_endpoint_url("http://metadata.google.internal/", "https://api.resend.com/emails").is_err());
-        assert!(validate_endpoint_url("https://api.postmarkapp.com/email", "https://api.postmarkapp.com/email").is_ok());
+    fn blocks_cloud_metadata_and_multitenant_ssrf_endpoint_override() {
+        assert!(validate_endpoint_url(
+            "http://169.254.169.254/latest/meta-data",
+            "https://api.resend.com/emails"
+        )
+        .is_err());
+        assert!(validate_endpoint_url(
+            "http://[::ffff:169.254.169.254]/latest/meta-data",
+            "https://api.resend.com/emails"
+        )
+        .is_err());
+        assert!(validate_endpoint_url(
+            "http://metadata.google.internal/",
+            "https://api.resend.com/emails"
+        )
+        .is_err());
+        assert!(is_blocked_endpoint_host("127.0.0.1", true));
+        assert!(is_blocked_endpoint_host("10.0.0.5", true));
+        assert!(is_blocked_endpoint_host("localhost", true));
+        assert!(!is_blocked_endpoint_host("127.0.0.1", false));
+        assert!(validate_endpoint_url(
+            "https://api.postmarkapp.com/email",
+            "https://api.postmarkapp.com/email"
+        )
+        .is_ok());
     }
 }
