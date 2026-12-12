@@ -473,6 +473,13 @@ fn absolutize_meta_url(raw: &str, base_url: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HeadMetaOptions<'a> {
+    pub is_404: bool,
+    pub force_noindex: bool,
+    pub canonical_path_override: Option<&'a str>,
+}
+
 pub fn render_head_meta(
     title: &str,
     settings: &DaypressSettingsResponse,
@@ -480,7 +487,14 @@ pub fn render_head_meta(
     site_name: &str,
     site_desc: &str,
 ) -> HeadMetaOutput {
-    render_head_meta_with_options(title, settings, current_post, site_name, site_desc, false)
+    render_head_meta_with_seo_options(
+        title,
+        settings,
+        current_post,
+        site_name,
+        site_desc,
+        HeadMetaOptions::default(),
+    )
 }
 
 pub fn render_head_meta_with_options(
@@ -491,8 +505,31 @@ pub fn render_head_meta_with_options(
     site_desc: &str,
     is_404: bool,
 ) -> HeadMetaOutput {
+    render_head_meta_with_seo_options(
+        title,
+        settings,
+        current_post,
+        site_name,
+        site_desc,
+        HeadMetaOptions {
+            is_404,
+            force_noindex: is_404,
+            canonical_path_override: None,
+        },
+    )
+}
+
+pub fn render_head_meta_with_seo_options(
+    title: &str,
+    settings: &DaypressSettingsResponse,
+    current_post: Option<&DaypressPostResponse>,
+    site_name: &str,
+    site_desc: &str,
+    opts: HeadMetaOptions<'_>,
+) -> HeadMetaOutput {
     let base_url = settings.url.trim_end_matches('/');
-    let is_front_page = !is_404
+    let omit_canonical = opts.is_404 || opts.force_noindex;
+    let is_front_page = !omit_canonical
         && current_post.is_some_and(|p| {
             settings.show_on_front == "page"
                 && settings.page_on_front > 0
@@ -536,7 +573,8 @@ pub fn render_head_meta_with_options(
         site_desc.to_string()
     };
 
-    let robots_meta = if is_404
+    let robots_meta = if opts.is_404
+        || opts.force_noindex
         || !settings.blog_public
         || current_post.map(|p| p.seo_noindex).unwrap_or(false)
     {
@@ -545,17 +583,34 @@ pub fn render_head_meta_with_options(
         r#"<meta name="robots" content="index, follow" />"#
     };
 
-    let can_url = if is_404 {
+    let can_url = if omit_canonical {
         String::new()
     } else if let Some(post) = current_post {
         if !post.seo_canonical.trim().is_empty() {
-            post.seo_canonical.trim().to_string()
+            absolutize_meta_url(&post.seo_canonical, base_url)
         } else if is_front_page {
             format!("{}/", base_url)
         } else if !post.link.trim().is_empty() {
             post.link.clone()
         } else {
             format!("{}/{}/", base_url, post.slug.trim_matches('/'))
+        }
+    } else if let Some(path_override) = opts
+        .canonical_path_override
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+    {
+        if path_override.starts_with("http://") || path_override.starts_with("https://") {
+            path_override.to_string()
+        } else if !base_url.is_empty() {
+            let norm = if path_override.starts_with('/') {
+                path_override.to_string()
+            } else {
+                format!("/{path_override}")
+            };
+            format!("{base_url}{norm}")
+        } else {
+            String::new()
         }
     } else if !base_url.is_empty() {
         format!("{}/", base_url)

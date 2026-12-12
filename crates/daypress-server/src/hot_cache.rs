@@ -147,7 +147,10 @@ impl SsrHotCache {
         if is_authenticated || Self::has_session_cookie(headers) {
             let mut resp = (
                 StatusCode::OK,
-                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                [
+                    (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                    (header::CACHE_CONTROL, "private, no-store"),
+                ],
                 html,
             )
                 .into_response();

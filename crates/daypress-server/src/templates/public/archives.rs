@@ -1,6 +1,9 @@
 //! Public Archive, Search, and 404 Templates (`templates/public/archives.rs`).
 
-use super::shell::{plain_text_excerpt, render_base_layout, render_base_layout_404};
+use super::shell::{
+    plain_text_excerpt, render_base_layout_404, render_base_layout_noindex,
+    render_base_layout_with_canonical,
+};
 use crate::auth::AuthUser;
 use crate::models::{DaypressPostResponse, DaypressSettingsResponse};
 use crate::templates::utils::escape_html;
@@ -35,6 +38,54 @@ pub fn render_archive_page_paginated(
     partials: Option<&crate::theme_builder::models::ResolvedThemePartials>,
     pagination_html: &str,
 ) -> String {
+    render_archive_page_paginated_with_canonical(
+        archive_title,
+        archive_subtitle,
+        posts,
+        settings,
+        current_user,
+        partials,
+        pagination_html,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_archive_page_paginated_with_canonical(
+    archive_title: &str,
+    archive_subtitle: &str,
+    posts: &[DaypressPostResponse],
+    settings: &DaypressSettingsResponse,
+    current_user: Option<&AuthUser>,
+    partials: Option<&crate::theme_builder::models::ResolvedThemePartials>,
+    pagination_html: &str,
+    canonical_path: Option<&str>,
+) -> String {
+    render_archive_page_inner(
+        archive_title,
+        archive_subtitle,
+        posts,
+        settings,
+        current_user,
+        partials,
+        pagination_html,
+        canonical_path,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_archive_page_inner(
+    archive_title: &str,
+    archive_subtitle: &str,
+    posts: &[DaypressPostResponse],
+    settings: &DaypressSettingsResponse,
+    current_user: Option<&AuthUser>,
+    partials: Option<&crate::theme_builder::models::ResolvedThemePartials>,
+    pagination_html: &str,
+    canonical_path: Option<&str>,
+    force_noindex: bool,
+) -> String {
     if let Some(tpl_html) = partials
         .and_then(|p| p.archive_html.as_ref())
         .filter(|s| !s.trim().is_empty())
@@ -51,7 +102,18 @@ pub fn render_archive_page_paginated(
                 tpl_html
             )
         };
-        return render_base_layout(archive_title, settings, &body, current_user, None, partials);
+        return if force_noindex {
+            render_base_layout_noindex(archive_title, settings, &body, current_user, partials)
+        } else {
+            render_base_layout_with_canonical(
+                archive_title,
+                settings,
+                &body,
+                current_user,
+                partials,
+                canonical_path,
+            )
+        };
     }
 
     let mut cards_html = String::new();
@@ -142,7 +204,18 @@ pub fn render_archive_page_paginated(
         pagination_html = pagination_html,
     );
 
-    render_base_layout(archive_title, settings, &body, current_user, None, partials)
+    if force_noindex {
+        render_base_layout_noindex(archive_title, settings, &body, current_user, partials)
+    } else {
+        render_base_layout_with_canonical(
+            archive_title,
+            settings,
+            &body,
+            current_user,
+            partials,
+            canonical_path,
+        )
+    }
 }
 
 pub fn render_search_page(
@@ -152,13 +225,16 @@ pub fn render_search_page(
     current_user: Option<&AuthUser>,
     partials: Option<&crate::theme_builder::models::ResolvedThemePartials>,
 ) -> String {
-    render_archive_page(
+    render_archive_page_inner(
         &format!("Search Results for: {}", query),
         "Search Archive",
         posts,
         settings,
         current_user,
         partials,
+        "",
+        None,
+        true,
     )
 }
 

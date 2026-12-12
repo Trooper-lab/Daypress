@@ -461,10 +461,9 @@ pub async fn handle_home_or_query(
         let partials = SsrInjector::resolve_and_hydrate_partials(&db, &req_ctx, &settings);
         let html =
             templates::render_search_page(q, &results, &settings, user.as_ref(), Some(&partials));
-        return Html(crate::plugins::inject_plugin_hooks_into_html(
+        return noindex_html_response(crate::plugins::inject_plugin_hooks_into_html(
             &db, &settings, None, html,
-        ))
-        .into_response();
+        ));
     }
 
     let page_num = params.paged.unwrap_or(1).max(1);
@@ -668,12 +667,18 @@ pub async fn handle_single_paged(
             let nav = templates::pagination::render_pagination(&base_path, page, total_pages);
             let req_ctx = RequestContext::for_front_page();
             let partials = SsrInjector::resolve_and_hydrate_partials(&db, &req_ctx, &settings);
-            let html = templates::render_home_page_paginated(
+            let canonical_path = if page <= 1 {
+                base_path.clone()
+            } else {
+                format!("{base_path}page/{page}/")
+            };
+            let html = templates::render_home_page_paginated_with_canonical(
                 page_posts,
                 &settings,
                 user.as_ref(),
                 Some(&partials),
                 &nav,
+                Some(&canonical_path),
             );
             let final_html = crate::plugins::inject_plugin_hooks_into_html_with_lang(
                 &db,
@@ -753,8 +758,19 @@ fn blog_index_response(
     let nav = templates::pagination::render_pagination("/", page, total_pages);
     let req_ctx = RequestContext::for_front_page();
     let partials = SsrInjector::resolve_and_hydrate_partials(db, &req_ctx, settings);
-    let html =
-        templates::render_home_page_paginated(page_posts, settings, user, Some(&partials), &nav);
+    let canonical_path = if page <= 1 {
+        "/".to_string()
+    } else {
+        format!("/page/{page}/")
+    };
+    let html = templates::render_home_page_paginated_with_canonical(
+        page_posts,
+        settings,
+        user,
+        Some(&partials),
+        &nav,
+        Some(&canonical_path),
+    );
     let final_html = crate::plugins::inject_plugin_hooks_into_html(db, settings, None, html);
     db.hot_cache
         .store_and_serve(cache_key, headers, user.is_some(), final_html)
@@ -785,7 +801,12 @@ fn posts_page_response(
         ..Default::default()
     };
     let partials = SsrInjector::resolve_and_hydrate_partials(db, &req_ctx, settings);
-    let html = templates::render_archive_page_paginated(
+    let canonical_path = if page <= 1 {
+        base_path.clone()
+    } else {
+        format!("{base_path}page/{page}/")
+    };
+    let html = templates::render_archive_page_paginated_with_canonical(
         &post.title.rendered,
         "Blog Archive",
         page_posts,
@@ -793,10 +814,26 @@ fn posts_page_response(
         user,
         Some(&partials),
         &nav,
+        Some(&canonical_path),
     );
     let final_html = crate::plugins::inject_plugin_hooks_into_html(db, settings, Some(post), html);
     db.hot_cache
         .store_and_serve(cache_key, headers, user.is_some(), final_html)
+}
+
+pub(crate) fn noindex_html_response(html: String) -> Response {
+    (
+        StatusCode::OK,
+        [
+            (
+                header::HeaderName::from_static("x-robots-tag"),
+                "noindex, follow",
+            ),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        Html(html),
+    )
+        .into_response()
 }
 
 pub(crate) fn not_found_html_response(html: String) -> Response {
@@ -965,12 +1002,18 @@ pub async fn handle_single(
             let nav = templates::pagination::render_pagination(&req_path, page_num, total_pages);
             let req_ctx = RequestContext::for_front_page();
             let partials = SsrInjector::resolve_and_hydrate_partials(&db, &req_ctx, &settings);
-            let html = templates::render_home_page_paginated(
+            let canonical_path = if page_num <= 1 {
+                req_path.clone()
+            } else {
+                format!("{req_path}page/{page_num}/")
+            };
+            let html = templates::render_home_page_paginated_with_canonical(
                 page_posts,
                 &settings,
                 user.as_ref(),
                 Some(&partials),
                 &nav,
+                Some(&canonical_path),
             );
             let final_html = crate::plugins::inject_plugin_hooks_into_html_with_lang(
                 &db,

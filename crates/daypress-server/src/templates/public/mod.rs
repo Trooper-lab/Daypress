@@ -22,9 +22,12 @@ pub mod site_chrome;
 pub(crate) mod styles;
 
 pub use archives::{
-    render_archive_page, render_archive_page_paginated, render_not_found_page, render_search_page,
+    render_archive_page, render_archive_page_paginated,
+    render_archive_page_paginated_with_canonical, render_not_found_page, render_search_page,
 };
-pub use home::{render_home_page, render_home_page_paginated};
+pub use home::{
+    render_home_page, render_home_page_paginated, render_home_page_paginated_with_canonical,
+};
 pub use menus::*;
 pub use shell::render_base_layout;
 pub use single::render_single_post;

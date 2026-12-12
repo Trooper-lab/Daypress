@@ -1132,3 +1132,142 @@ async fn test_http_404_sets_x_robots_noindex_and_omits_canonical_while_200_sets_
     assert!(body_200
         .contains(r#"<meta property="og:url" content="https://brand.example.nl/contact/" />"#));
 }
+
+#[tokio::test]
+async fn test_search_is_noindex_archives_emit_self_canonical_and_bypass_sets_private_no_store() {
+    use axum::body::{to_bytes, Body};
+    use axum::http::{header, Request, StatusCode};
+    use tower::ServiceExt;
+
+    let db = Database::new_in_memory().expect("in-memory db");
+    db.set_option("siteurl", "https://brand.example.nl")
+        .expect("set siteurl");
+    db.set_option("home", "https://brand.example.nl")
+        .expect("set home");
+    let cat = db
+        .create_term(
+            "category",
+            &CreateTermRequest {
+                name: "Nieuws".to_string(),
+                slug: Some("nieuws".to_string()),
+                description: None,
+                parent: None,
+            },
+        )
+        .expect("create category");
+    let _post = db
+        .create_post(&CreatePostRequest {
+            title: "Launch Post".to_string(),
+            slug: Some("launch-post".to_string()),
+            content: "<p>Welcome to our site.</p>".to_string(),
+            status: "publish".to_string(),
+            post_type: "post".to_string(),
+            categories: vec![cat.id],
+            ..Default::default()
+        })
+        .expect("create post");
+
+    let app = create_app(db.clone());
+
+    // 1. Search results (`/?s=...` and `/search?s=...`) must emit noindex + no homepage canonical
+    for search_uri in ["/?s=launch", "/search?s=launch"] {
+        let res = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(search_uri)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "uri={search_uri}");
+        assert_eq!(
+            res.headers()
+                .get("x-robots-tag")
+                .and_then(|v| v.to_str().ok()),
+            Some("noindex, follow"),
+            "uri={search_uri}"
+        );
+        assert_eq!(
+            res.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("private, no-store"),
+            "uri={search_uri}"
+        );
+        let body = String::from_utf8(
+            to_bytes(res.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains(r#"<meta name="robots" content="noindex, follow" />"#));
+        assert!(
+            !body.contains(r#"<link rel="canonical""#),
+            "search page must not emit canonical pointing to homepage"
+        );
+        assert!(
+            !body.contains(r#"<meta property="og:url""#),
+            "search page must not emit og:url pointing to homepage"
+        );
+    }
+
+    // 2. Category archive must emit self-referencing canonical + og:url (not homepage `/`)
+    let res_cat = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/category/nieuws/")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_cat.status(), StatusCode::OK);
+    let body_cat = String::from_utf8(
+        to_bytes(res_cat.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(body_cat.contains(r#"<meta name="robots" content="index, follow" />"#));
+    assert!(
+        body_cat.contains(
+            r#"<link rel="canonical" href="https://brand.example.nl/category/nieuws/" />"#
+        ),
+        "category archive canonical must point to /category/nieuws/, not /"
+    );
+    assert!(body_cat.contains(
+        r#"<meta property="og:url" content="https://brand.example.nl/category/nieuws/" />"#
+    ));
+
+    // 3. Subscriber/authenticated SSR hot-cache BYPASS must emit Cache-Control: private, no-store
+    let res_sub = app
+        .oneshot(
+            Request::builder()
+                .uri("/launch-post/")
+                .header(header::COOKIE, "daypress_subscriber=tok123")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(res_sub.status(), StatusCode::OK);
+    assert_eq!(
+        res_sub
+            .headers()
+            .get("x-daypress-cache")
+            .and_then(|v| v.to_str().ok()),
+        Some("BYPASS")
+    );
+    assert_eq!(
+        res_sub
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("private, no-store")
+    );
+}

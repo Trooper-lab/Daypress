@@ -118,7 +118,12 @@ fn term_archive_response(
             let partials = SsrInjector::resolve_and_hydrate_archive_partials(
                 db, &req_ctx, &settings, &title, &subtitle, page_posts, &nav,
             );
-            let html = templates::render_archive_page_paginated(
+            let canonical_path = if page <= 1 {
+                base_path.clone()
+            } else {
+                format!("{base_path}page/{page}/")
+            };
+            let html = templates::render_archive_page_paginated_with_canonical(
                 &title,
                 &subtitle,
                 page_posts,
@@ -126,6 +131,7 @@ fn term_archive_response(
                 user,
                 Some(&partials),
                 &nav,
+                Some(&canonical_path),
             );
             let final_html =
                 crate::plugins::inject_plugin_hooks_into_html(db, &settings, None, html);
@@ -245,7 +251,7 @@ pub async fn handle_search_page(
     State(db): State<Database>,
     Query(params): Query<QueryPostParams>,
     OptionalAuthUser(user): OptionalAuthUser,
-) -> Html<String> {
+) -> Response {
     let settings = db.get_settings().unwrap_or_default();
     let q = params
         .s
@@ -264,13 +270,10 @@ pub async fn handle_search_page(
         ..Default::default()
     };
     let partials = SsrInjector::resolve_and_hydrate_partials(&db, &req_ctx, &settings);
-    Html(templates::render_search_page(
-        q,
-        &posts,
-        &settings,
-        user.as_ref(),
-        Some(&partials),
-    ))
+    let html = templates::render_search_page(q, &posts, &settings, user.as_ref(), Some(&partials));
+    crate::handlers::public_ssr::noindex_html_response(
+        crate::plugins::inject_plugin_hooks_into_html(&db, &settings, None, html),
+    )
 }
 
 pub fn try_handle_cpt_archive(
@@ -599,12 +602,18 @@ pub async fn handle_localized_cpt_single(
                         let req_ctx = RequestContext::for_front_page();
                         let partials =
                             SsrInjector::resolve_and_hydrate_partials(&db, &req_ctx, &settings);
-                        let html = templates::render_home_page_paginated(
+                        let canonical_path = if page_num <= 1 {
+                            base_path.clone()
+                        } else {
+                            format!("{base_path}page/{page_num}/")
+                        };
+                        let html = templates::render_home_page_paginated_with_canonical(
                             page_posts,
                             &settings,
                             user.as_ref(),
                             Some(&partials),
                             &nav,
+                            Some(&canonical_path),
                         );
                         let final_html = crate::plugins::inject_plugin_hooks_into_html_with_lang(
                             &db,

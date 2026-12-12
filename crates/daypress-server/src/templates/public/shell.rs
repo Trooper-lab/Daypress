@@ -7,7 +7,7 @@
 
 use super::admin_bar::render_admin_bar;
 pub use super::head_meta::plain_text_excerpt;
-use super::head_meta::{render_head_meta_with_options, HeadMetaOutput};
+use super::head_meta::{render_head_meta_with_seo_options, HeadMetaOptions, HeadMetaOutput};
 use super::site_chrome;
 use crate::auth::AuthUser;
 use crate::models::{CustomFontFace, DaypressPostResponse, DaypressSettingsResponse};
@@ -1269,7 +1269,58 @@ pub fn render_base_layout_404(
         None,
         partials,
         None,
-        true,
+        HeadMetaOptions {
+            is_404: true,
+            force_noindex: true,
+            canonical_path_override: None,
+        },
+    )
+}
+
+pub fn render_base_layout_noindex(
+    title: &str,
+    settings: &DaypressSettingsResponse,
+    content: &str,
+    current_user: Option<&AuthUser>,
+    partials: Option<&ResolvedThemePartials>,
+) -> String {
+    render_base_layout_inner(
+        title,
+        settings,
+        content,
+        current_user,
+        None,
+        partials,
+        None,
+        HeadMetaOptions {
+            is_404: false,
+            force_noindex: true,
+            canonical_path_override: None,
+        },
+    )
+}
+
+pub fn render_base_layout_with_canonical(
+    title: &str,
+    settings: &DaypressSettingsResponse,
+    content: &str,
+    current_user: Option<&AuthUser>,
+    partials: Option<&ResolvedThemePartials>,
+    canonical_path: Option<&str>,
+) -> String {
+    render_base_layout_inner(
+        title,
+        settings,
+        content,
+        current_user,
+        None,
+        partials,
+        None,
+        HeadMetaOptions {
+            is_404: false,
+            force_noindex: false,
+            canonical_path_override: canonical_path,
+        },
     )
 }
 
@@ -1290,10 +1341,11 @@ pub fn render_base_layout_with_lang(
         current_post,
         partials,
         route_lang_override,
-        false,
+        HeadMetaOptions::default(),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_base_layout_inner(
     title: &str,
     settings: &DaypressSettingsResponse,
@@ -1302,7 +1354,7 @@ fn render_base_layout_inner(
     current_post: Option<&DaypressPostResponse>,
     partials: Option<&ResolvedThemePartials>,
     route_lang_override: Option<&str>,
-    is_404: bool,
+    meta_opts: HeadMetaOptions<'_>,
 ) -> String {
     let site_name = site_chrome::site_name(settings);
     let site_desc = site_chrome::site_description(settings);
@@ -1317,7 +1369,14 @@ fn render_base_layout_inner(
         schema_type: _,
         schema_json_ld,
         feed_links,
-    } = render_head_meta_with_options(title, settings, current_post, site_name, site_desc, is_404);
+    } = render_head_meta_with_seo_options(
+        title,
+        settings,
+        current_post,
+        site_name,
+        site_desc,
+        meta_opts,
+    );
 
     let brand_color = site_chrome::brand_color(settings);
 

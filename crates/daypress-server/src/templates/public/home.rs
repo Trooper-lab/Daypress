@@ -1,6 +1,6 @@
 //! Public Front Page / Blog Index Renderer (`templates/public/home.rs`).
 
-use super::shell::{plain_text_excerpt, render_base_layout};
+use super::shell::{plain_text_excerpt, render_base_layout_with_canonical};
 use crate::auth::AuthUser;
 use crate::models::{DaypressPostResponse, DaypressSettingsResponse};
 use crate::templates::utils::escape_html;
@@ -24,6 +24,24 @@ pub fn render_home_page_paginated(
     current_user: Option<&AuthUser>,
     partials: Option<&crate::theme_builder::models::ResolvedThemePartials>,
     pagination_html: &str,
+) -> String {
+    render_home_page_paginated_with_canonical(
+        posts,
+        settings,
+        current_user,
+        partials,
+        pagination_html,
+        None,
+    )
+}
+
+pub fn render_home_page_paginated_with_canonical(
+    posts: &[DaypressPostResponse],
+    settings: &DaypressSettingsResponse,
+    current_user: Option<&AuthUser>,
+    partials: Option<&crate::theme_builder::models::ResolvedThemePartials>,
+    pagination_html: &str,
+    canonical_path: Option<&str>,
 ) -> String {
     let site_title = if settings.title.trim().is_empty() {
         "Daypress"
@@ -297,12 +315,12 @@ pub fn render_home_page_paginated(
         pages_section_html = pages_section_html,
     );
 
-    render_base_layout(
+    render_base_layout_with_canonical(
         &settings.title,
         settings,
         &home_content,
         current_user,
-        None,
         partials,
+        canonical_path,
     )
 }

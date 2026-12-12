@@ -158,13 +158,18 @@ pub fn render_cpt_archive_with_query(
     // Ensure resolve_cpt_card_media remains linked for legacy media meta fallback
     let _ = resolve_cpt_card_media;
 
-    Some(templates::public::shell::render_base_layout(
+    let canonical_path = if active_page <= 1 {
+        format!("/{}/", cpt_slug.trim_matches('/'))
+    } else {
+        format!("/{}/page/{}/", cpt_slug.trim_matches('/'), active_page)
+    };
+    Some(templates::public::shell::render_base_layout_with_canonical(
         &page_title,
         settings,
         &body_html,
         user,
-        None,
         Some(&partials),
+        Some(&canonical_path),
     ))
 }
 
