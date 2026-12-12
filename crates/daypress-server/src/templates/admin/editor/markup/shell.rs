@@ -44,6 +44,10 @@ pub fn render_editor_card(p: &EditorCardParams) -> String {
                             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                             <span>Add Media</span>
                         </button>
+                        <button type="button" class="btn btn-secondary" onmousedown="event.preventDefault()" onclick="openFormPicker()">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="16" x2="12" y2="16"/></svg>
+                            <span>Add Form</span>
+                        </button>
                     </div>
                     <div class="wp-editor-tabs">
                         <button type="button" id="btnModeVisual" class="wp-switch-editor" onmousedown="event.preventDefault()" onclick="switchEditorMode('visual')">Visual</button>
@@ -287,6 +291,22 @@ pub fn render_media_picker_modal(media_picker_items: &str) -> String {
 
                 <div style="padding: 12px 20px; border-top: 1px solid var(--border-subtle); background: var(--paper-raised); display: flex; justify-content: flex-end; gap: 8px;">
                     <button type="button" class="btn btn-secondary" onclick="closeMediaPicker()">Cancel</button>
+                </div>
+            </div>
+        </div>
+        <div id="formPickerModal" style="display: none; position: fixed; inset: 0; background: rgba(29,35,39,0.56); z-index: 10001; align-items: center; justify-content: center; padding: 20px;" onclick="if(event.target===this) closeFormPicker()">
+            <div style="background: var(--paper-raised); border: 1px solid var(--rule-strong); border-radius: var(--radius-md); width: 540px; max-width: 95vw; max-height: 82vh; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 18px 44px rgba(0,0,0,0.22);" role="dialog" aria-modal="true" aria-label="Insert Form">
+                <div style="padding: 14px 18px; border-bottom: 1px solid var(--rule); background: var(--paper-sunk); display: flex; justify-content: space-between; align-items: center;">
+                    <h3 style="font-size: 15px; font-weight: 600; color: var(--ink); margin: 0;">Insert Form</h3>
+                    <button type="button" onclick="closeFormPicker()" style="background: none; border: none; font-size: 20px; cursor: pointer; color: var(--ink-muted);">&times;</button>
+                </div>
+                <div style="padding: 12px 18px; border-bottom: 1px solid var(--rule); display: flex; gap: 8px; align-items: center;">
+                    <input type="search" id="formPickerSearch" class="form-input" placeholder="Filter forms..." oninput="renderFormPickerItems(this.value)" />
+                    <a href="/d-admin/forms/new" target="_blank" rel="noopener" class="btn btn-secondary" style="white-space: nowrap;">+ New Form</a>
+                </div>
+                <div id="formPickerList" style="padding: 14px 18px; flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 8px;"></div>
+                <div style="padding: 12px 18px; border-top: 1px solid var(--rule); background: var(--paper-sunk); display: flex; justify-content: flex-end;">
+                    <button type="button" class="btn btn-secondary" onclick="closeFormPicker()">Cancel</button>
                 </div>
             </div>
         </div>"#,

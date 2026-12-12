@@ -100,6 +100,11 @@ fn is_protected_secret_option(name: &str) -> bool {
             | "jwt_secret"
             | "daypress_instance_secrets_seed"
             | "daypress_site_secrets"
+            | "daypress_resend_api_key"
+            | "daypress_email_api_key"
+            | "daypress_ses_smtp_password"
+            | "daypress_smtp_pass"
+            | "daypress_smtp_password"
     )
 }
 
@@ -267,6 +272,31 @@ fn redact_form_settings_json(raw: &str) -> String {
         }
     }
     serde_json::to_string(&val).unwrap_or_else(|_| raw.to_string())
+}
+
+fn validate_optional_attach_target(
+    service: &CmsService,
+    args: &Value,
+) -> Result<Option<i64>, DomainError> {
+    let Some(raw) = args.get("attach_to_post_id").filter(|v| !v.is_null()) else {
+        return Ok(None);
+    };
+    let post_id = raw
+        .as_i64()
+        .ok_or_else(|| DomainError::Validation("'attach_to_post_id' must be an integer".into()))?;
+    let target = service.get_content_by_id(post_id)?;
+    if target.status == "trash"
+        || matches!(
+            target.post_type.as_str(),
+            "revision" | "attachment" | "nav_menu_item"
+        )
+    {
+        return Err(DomainError::Validation(format!(
+            "Cannot attach form to {} #{} (status: {})",
+            target.post_type, post_id, target.status
+        )));
+    }
+    Ok(Some(post_id))
 }
 
 fn dispatch_tool_call(
@@ -607,16 +637,27 @@ fn dispatch_tool_call(
         }
         "daypress_list_forms" => {
             let forms = service.options_repo().list_forms()?;
+            let placements = service
+                .options_repo()
+                .list_form_placements()
+                .unwrap_or_default();
             let items: Vec<Value> = forms
                 .into_iter()
                 .map(|(f, entry_count)| {
                     let safe_settings = redact_form_settings_json(&f.settings_json);
+                    let fields_parsed: Vec<crate::domain::models::FormFieldSchema> =
+                        serde_json::from_str(&f.schema_json).unwrap_or_default();
+                    let form_places = placements.get(&f.id).cloned().unwrap_or_default();
                     json!({
                         "id": f.id,
                         "title": f.title,
+                        "shortcode": format!("[daypress_form id=\"{}\"]", f.id),
+                        "admin_edit_url": format!("/d-admin/forms/edit?id={}", f.id),
+                        "field_count": fields_parsed.len(),
                         "schema_json": f.schema_json,
                         "settings_json": safe_settings,
                         "entry_count": entry_count,
+                        "placements": form_places,
                         "created_at": f.created_at,
                         "updated_at": f.updated_at
                     })
@@ -634,13 +675,89 @@ fn dispatch_tool_call(
                 .get_form_by_id(id)?
                 .ok_or_else(|| DomainError::NotFound(format!("Form #{id} not found")))?;
             form.settings_json = redact_form_settings_json(&form.settings_json);
-            Ok(serde_json::to_value(form).unwrap_or(Value::Null))
+            let fields_parsed: Vec<crate::domain::models::FormFieldSchema> =
+                serde_json::from_str(&form.schema_json).unwrap_or_default();
+            let settings_parsed: crate::domain::models::FormSettings =
+                serde_json::from_str(&form.settings_json).unwrap_or_default();
+            let placements = service
+                .options_repo()
+                .list_form_placements()
+                .ok()
+                .and_then(|mut m| m.remove(&id))
+                .unwrap_or_default();
+            Ok(json!({
+                "id": form.id,
+                "title": form.title,
+                "shortcode": format!("[daypress_form id=\"{}\"]", form.id),
+                "admin_edit_url": format!("/d-admin/forms/edit?id={}", form.id),
+                "fields": fields_parsed,
+                "settings": settings_parsed,
+                "schema_json": form.schema_json,
+                "settings_json": form.settings_json,
+                "placements": placements,
+                "created_at": form.created_at,
+                "updated_at": form.updated_at
+            }))
         }
         "daypress_create_form" => {
-            let mut req: crate::domain::models::CreateFormRequest = serde_json::from_value(args)
-                .map_err(|e| DomainError::Validation(format!("Invalid create_form args: {e}")))?;
-            req.settings.captcha_secret_key.clear();
+            let preset_opt = args
+                .get("preset")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            let (preset_title, preset_fields, preset_settings) = match preset_opt {
+                Some(p) => crate::adapters::database::plugins_seo::starter_form_preset(p),
+                None => (
+                    String::new(),
+                    Vec::new(),
+                    crate::domain::models::FormSettings::default(),
+                ),
+            };
+            let title = args
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .or_else(|| (!preset_title.is_empty()).then_some(preset_title))
+                .ok_or_else(|| DomainError::Validation("'title' is required".into()))?;
+            let fields: Vec<crate::domain::models::FormFieldSchema> = if let Some(f) =
+                args.get("fields").filter(|v| !v.is_null())
+            {
+                serde_json::from_value(f.clone())
+                    .map_err(|e| DomainError::Validation(format!("Invalid 'fields' array: {e}")))?
+            } else {
+                preset_fields
+            };
+            let attach_post_id = validate_optional_attach_target(service, &args)?;
+            let mut settings = if let Some(s) = args.get("settings").filter(|v| !v.is_null()) {
+                crate::api::daypress_v1::forms::merge_form_settings_json(&preset_settings, s)
+                    .map_err(DomainError::Validation)?
+            } else {
+                preset_settings
+            };
+            settings.captcha_secret_key.clear();
+            let req = crate::domain::models::CreateFormRequest {
+                id: args.get("id").and_then(Value::as_i64),
+                title,
+                fields,
+                settings,
+            };
             let id = service.options_repo().save_form_record(&req)?;
+            let attached_to = if let Some(post_id) = attach_post_id {
+                let pos = args
+                    .get("attach_position")
+                    .and_then(Value::as_str)
+                    .unwrap_or("append");
+                let heading = args.get("attach_heading").and_then(Value::as_str);
+                Some(
+                    service
+                        .options_repo()
+                        .attach_form_to_post(id, post_id, pos, heading)?,
+                )
+            } else {
+                None
+            };
             let mut created = service.options_repo().get_form_by_id(id)?;
             if let Some(ref mut form) = created {
                 form.settings_json = redact_form_settings_json(&form.settings_json);
@@ -649,6 +766,8 @@ fn dispatch_tool_call(
                 "status": "created",
                 "id": id,
                 "shortcode": format!("[daypress_form id=\"{id}\"]"),
+                "admin_edit_url": format!("/d-admin/forms/edit?id={id}"),
+                "attached_to": attached_to,
                 "form": created
             }))
         }
@@ -664,20 +783,27 @@ fn dispatch_tool_call(
             let title = args
                 .get("title")
                 .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
                 .unwrap_or(&existing.title)
                 .to_string();
-            let fields: Vec<crate::domain::models::FormFieldSchema> =
-                if let Some(f) = args.get("fields") {
-                    serde_json::from_value(f.clone()).unwrap_or_default()
-                } else {
-                    serde_json::from_str(&existing.schema_json).unwrap_or_default()
-                };
-            let mut settings: crate::domain::models::FormSettings =
-                if let Some(s) = args.get("settings") {
-                    serde_json::from_value(s.clone()).unwrap_or_default()
-                } else {
-                    serde_json::from_str(&existing.settings_json).unwrap_or_default()
-                };
+            let fields: Vec<crate::domain::models::FormFieldSchema> = if let Some(f) =
+                args.get("fields").filter(|v| !v.is_null())
+            {
+                serde_json::from_value(f.clone())
+                    .map_err(|e| DomainError::Validation(format!("Invalid 'fields' array: {e}")))?
+            } else {
+                serde_json::from_str(&existing.schema_json).unwrap_or_default()
+            };
+            let attach_post_id = validate_optional_attach_target(service, &args)?;
+            let prev_settings: crate::domain::models::FormSettings =
+                serde_json::from_str(&existing.settings_json).unwrap_or_default();
+            let mut settings = if let Some(s) = args.get("settings").filter(|v| !v.is_null()) {
+                crate::api::daypress_v1::forms::merge_form_settings_json(&prev_settings, s)
+                    .map_err(DomainError::Validation)?
+            } else {
+                prev_settings
+            };
             settings.captcha_secret_key.clear();
             let saved_id = service.options_repo().save_form_record(
                 &crate::domain::models::CreateFormRequest {
@@ -687,7 +813,68 @@ fn dispatch_tool_call(
                     settings,
                 },
             )?;
-            Ok(json!({ "status": "updated", "id": saved_id }))
+            let attached_to = if let Some(post_id) = attach_post_id {
+                let pos = args
+                    .get("attach_position")
+                    .and_then(Value::as_str)
+                    .unwrap_or("append");
+                let heading = args.get("attach_heading").and_then(Value::as_str);
+                Some(
+                    service
+                        .options_repo()
+                        .attach_form_to_post(saved_id, post_id, pos, heading)?,
+                )
+            } else {
+                None
+            };
+            let mut updated = service.options_repo().get_form_by_id(saved_id)?;
+            if let Some(ref mut form) = updated {
+                form.settings_json = redact_form_settings_json(&form.settings_json);
+            }
+            Ok(json!({
+                "status": "updated",
+                "id": saved_id,
+                "shortcode": format!("[daypress_form id=\"{saved_id}\"]"),
+                "admin_edit_url": format!("/d-admin/forms/edit?id={saved_id}"),
+                "attached_to": attached_to,
+                "form": updated
+            }))
+        }
+        "daypress_attach_form" => {
+            let form_id = args
+                .get("form_id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| DomainError::Validation("'form_id' is required".into()))?;
+            let post_id = args
+                .get("post_id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| DomainError::Validation("'post_id' is required".into()))?;
+            let position = args
+                .get("position")
+                .and_then(Value::as_str)
+                .unwrap_or("append");
+            let heading = args.get("heading").and_then(Value::as_str);
+            let placement = service
+                .options_repo()
+                .attach_form_to_post(form_id, post_id, position, heading)?;
+            Ok(json!({
+                "status": "attached",
+                "form_id": form_id,
+                "post_id": post_id,
+                "shortcode": format!("[daypress_form id=\"{form_id}\"]"),
+                "placement": placement
+            }))
+        }
+        "daypress_delete_form" => {
+            let id = args
+                .get("id")
+                .and_then(Value::as_i64)
+                .ok_or_else(|| DomainError::Validation("'id' is required".into()))?;
+            let deleted = service.options_repo().delete_form(id)?;
+            if !deleted {
+                return Err(DomainError::NotFound(format!("Form #{id} not found")));
+            }
+            Ok(json!({ "status": "deleted", "id": id }))
         }
         "daypress_list_form_submissions" => {
             let form_id = args.get("form_id").and_then(Value::as_i64);
@@ -927,6 +1114,21 @@ fn dispatch_tool_call(
                 .clamp(5, 500) as usize;
             service.options_repo().run_benchmark_json(iterations)
         }
+        "daypress_get_email_status" => {
+            let logs_limit = args.get("logs_limit").and_then(Value::as_i64).unwrap_or(20);
+            let queue_limit = args.get("queue_limit").and_then(Value::as_i64).unwrap_or(20);
+            service
+                .options_repo()
+                .get_email_status_json(logs_limit, queue_limit)
+        }
+        "daypress_update_email_settings" => {
+            service.options_repo().update_email_settings_json(&args)
+        }
+        "daypress_send_test_email" => {
+            let to = args.get("to").and_then(Value::as_str);
+            let subject = args.get("subject").and_then(Value::as_str);
+            service.options_repo().send_test_email_json(to, subject)
+        }
         unknown => Err(DomainError::NotFound(format!(
             "Unknown MCP tool: {unknown}"
         ))),
@@ -939,6 +1141,44 @@ pub async fn handle_http_mcp(
     State(db): State<crate::db::Database>,
     Json(req): Json<JsonRpcRequest>,
 ) -> Json<JsonRpcResponse> {
+    // Handle async test email tool directly on the Tokio runtime without spawning a helper thread.
+    if req.method == "tools/call"
+        && req.params.get("name").and_then(Value::as_str) == Some("daypress_send_test_email")
+    {
+        let id = req.id.unwrap_or(Value::Null);
+        let args = req
+            .params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let to = args.get("to").and_then(Value::as_str);
+        let subject = args.get("subject").and_then(Value::as_str);
+        let resp = match crate::email::send_test_email_sync(&db, to, subject).await {
+            Ok(outcome) => {
+                let text = serde_json::to_string_pretty(&outcome).unwrap_or_default();
+                JsonRpcResponse {
+                    jsonrpc: "2.0".into(),
+                    id,
+                    result: Some(json!({
+                        "content": [{ "type": "text", "text": text }],
+                        "isError": !outcome.success,
+                    })),
+                    error: None,
+                }
+            }
+            Err(e) => JsonRpcResponse {
+                jsonrpc: "2.0".into(),
+                id,
+                result: Some(json!({
+                    "content": [{ "type": "text", "text": e.to_string() }],
+                    "isError": true,
+                })),
+                error: None,
+            },
+        };
+        return Json(resp);
+    }
+
     let pending_form_secret = if req.method == "tools/call" {
         let tool_name = req.params.get("name").and_then(Value::as_str).unwrap_or("");
         if matches!(tool_name, "daypress_create_form" | "daypress_update_form") {
@@ -1325,10 +1565,15 @@ mod tests {
             assert!(resp.result.unwrap()[key].is_array());
         }
 
-        // 3. Verify all 48 tools in manifest are valid and wired in dispatch_tool_call
+        // 3. Verify all 53 tools in manifest are valid and wired in dispatch_tool_call
         let manifest = mcp_tools_manifest();
         let tools = manifest["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 48, "Expected exactly 48 MCP tools in manifest");
+        assert_eq!(tools.len(), 53, "Expected exactly 53 MCP tools in manifest");
+        assert!(tools.iter().any(|t| t["name"] == "daypress_attach_form"));
+        assert!(tools.iter().any(|t| t["name"] == "daypress_delete_form"));
+        assert!(tools.iter().any(|t| t["name"] == "daypress_get_email_status"));
+        assert!(tools.iter().any(|t| t["name"] == "daypress_update_email_settings"));
+        assert!(tools.iter().any(|t| t["name"] == "daypress_send_test_email"));
 
         for tool in tools {
             let name = tool["name"].as_str().expect("tool name");

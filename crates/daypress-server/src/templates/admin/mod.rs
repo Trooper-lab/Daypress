@@ -5,6 +5,8 @@ pub mod comments;
 pub mod content_model;
 pub mod dashboard;
 pub mod editor;
+pub mod email_settings;
+pub mod forms;
 pub mod headers_footers;
 pub mod headers_footers_scripts;
 pub mod layout;
@@ -25,6 +27,8 @@ pub use comments::*;
 pub use content_model::*;
 pub use dashboard::*;
 pub use editor::*;
+pub use email_settings::*;
+pub use forms::*;
 pub use headers_footers::*;
 #[allow(unused_imports)]
 pub use layout::*;

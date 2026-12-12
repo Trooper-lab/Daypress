@@ -617,6 +617,137 @@ impl Database {
 
         migrate_daypress_redirects_unique(&conn)?;
 
+        // Idempotent v1.3 Email Delivery Log (metadata-only) & Persistent Retry Queue migrations
+        ensure_column(
+            &conn,
+            "daypress_email_log",
+            "delivery_mode",
+            "TEXT NOT NULL DEFAULT 'live'",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_log",
+            "effective_recipient",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_log",
+            "from_email",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_log",
+            "reply_to",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_log",
+            "provider_message_id",
+            "TEXT DEFAULT NULL",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_log",
+            "source",
+            "TEXT NOT NULL DEFAULT 'site'",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_log",
+            "category",
+            "TEXT NOT NULL DEFAULT 'transactional'",
+        )?;
+
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "from_email",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "from_name",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "reply_to",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "category",
+            "TEXT NOT NULL DEFAULT 'transactional'",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "max_attempts",
+            "INTEGER NOT NULL DEFAULT 6",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "next_retry_at",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "last_error",
+            "TEXT DEFAULT NULL",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "transport",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "delivery_mode",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "provider_message_id",
+            "TEXT DEFAULT NULL",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "related_entry_id",
+            "INTEGER DEFAULT NULL",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "sent_at",
+            "TEXT DEFAULT NULL",
+        )?;
+        ensure_column(
+            &conn,
+            "daypress_email_queue",
+            "updated_at",
+            "TEXT NOT NULL DEFAULT ''",
+        )?;
+        let _ = conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_email_queue_status_retry ON daypress_email_queue(status, next_retry_at);",
+            [],
+        );
+        let _ = conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_email_log_created ON daypress_email_log(created_at);",
+            [],
+        );
+
         let _ = Self::ensure_fts_backfilled_with_conn(&conn);
         let _ = conn.execute_batch("PRAGMA optimize;");
         Ok(())

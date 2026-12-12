@@ -294,6 +294,8 @@ impl Database {
                             "Confirm your subscription to {}: {}",
                             site_title, confirm_url
                         ),
+                        category: Some("newsletter_optin".to_string()),
+                        ..Default::default()
                     },
                 );
             }
@@ -372,6 +374,12 @@ impl Database {
                 subject,
                 body_html,
                 body_text: format!("{}: {}", heading, confirm_url),
+                category: Some(if is_magic_unlock {
+                    "magic_link".to_string()
+                } else {
+                    "newsletter_optin".to_string()
+                }),
+                ..Default::default()
             },
         );
     }
@@ -865,6 +873,8 @@ impl Database {
                         subject: subject.to_string(),
                         body_html: full_html,
                         body_text: String::new(),
+                        category: Some("newsletter_campaign".to_string()),
+                        ..Default::default()
                     },
                 ) {
                     Ok(()) => sent_count += 1,

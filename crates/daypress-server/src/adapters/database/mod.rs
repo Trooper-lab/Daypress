@@ -12,6 +12,7 @@ pub mod content_model;
 pub mod crm_sync;
 pub mod ddl;
 pub mod editorial;
+pub mod email_queue;
 pub mod feeds;
 pub mod i18n_repo;
 pub mod maintenance;

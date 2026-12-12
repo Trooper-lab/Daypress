@@ -576,6 +576,19 @@ pub async fn handle_admin_options_privacy(State(db): State<Database>) -> Html<St
     ))
 }
 
+pub async fn handle_admin_options_email(State(db): State<Database>) -> Html<String> {
+    let settings = db.get_settings().unwrap_or_default();
+    let email_status = crate::email::get_email_status(&db);
+    let queue = db.list_email_queue(80).unwrap_or_default();
+    let logs = db.list_email_logs_full(120).unwrap_or_default();
+    Html(templates::render_settings_email_view(
+        &settings,
+        &email_status,
+        &queue,
+        &logs,
+    ))
+}
+
 pub async fn handle_api_options_privacy_save(
     State(db): State<Database>,
     axum::Json(patch): axum::Json<models::PrivacySettingsUpdate>,

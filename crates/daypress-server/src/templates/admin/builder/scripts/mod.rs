@@ -22,6 +22,7 @@ pub mod command_palette;
 pub mod core_state;
 pub mod css_drawer;
 pub mod drawers;
+pub mod form_picker;
 pub mod icon_picker;
 pub mod inspector_box_model;
 pub mod inspector_content;
@@ -54,6 +55,7 @@ pub fn get_scripts() -> &'static str {
             core_state::JS_CORE_STATE,
             api_client::JS_API_CLIENT,
             icon_picker::JS_ICON_PICKER,
+            form_picker::JS_FORM_PICKER,
             media_picker::JS_MEDIA_PICKER,
             topbar::JS_TOPBAR,
             topbar_switcher::JS_TOPBAR_SWITCHER,

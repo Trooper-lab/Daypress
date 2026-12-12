@@ -374,6 +374,21 @@ fn daypress_v1_routes() -> Router<Database> {
         )
         // Native Subsystem: Forms & Anti-Spam Submission
         .route(
+            "/forms",
+            get(list_forms_v1_handler).post(create_form_v1_handler),
+        )
+        .route(
+            "/forms/{id}",
+            get(get_form_v1_handler)
+                .put(update_form_v1_handler)
+                .post(update_form_v1_handler)
+                .delete(delete_form_v1_handler),
+        )
+        .route(
+            "/forms/{id}/attach",
+            axum::routing::post(attach_form_v1_handler),
+        )
+        .route(
             "/forms/{id}/submit",
             axum::routing::post(submit_form_handler),
         )
@@ -387,8 +402,32 @@ fn daypress_v1_routes() -> Router<Database> {
             "/analytics/settings",
             get(get_analytics_settings_handler).post(save_analytics_settings_handler),
         )
-        // Native Subsystem: Transactional Email Dispatcher
+        // Native Subsystem: Transactional Email Dispatcher, Settings, Retry Queue & Logs
         .route("/email/send", axum::routing::post(send_email_handler))
+        .route("/email/status", get(get_email_status_handler))
+        .route(
+            "/email/settings",
+            get(get_email_status_handler).post(save_email_settings_handler),
+        )
+        .route("/email/test", axum::routing::post(send_test_email_handler))
+        .route("/email/queue", get(get_email_queue_handler))
+        .route(
+            "/email/queue/process",
+            axum::routing::post(process_email_queue_handler),
+        )
+        .route(
+            "/email/queue/{id}/retry",
+            axum::routing::post(retry_email_queue_job_handler),
+        )
+        .route(
+            "/email/queue/{id}/cancel",
+            axum::routing::post(cancel_email_queue_job_handler),
+        )
+        .route("/email/logs", get(get_email_logs_handler))
+        .route(
+            "/email/logs/prune",
+            axum::routing::post(prune_email_logs_handler),
+        )
         // Native Subsystem: Self-Updater & Release Lifecycle
         .route("/update/status", get(get_update_status_handler))
         .route("/update/check", axum::routing::post(check_update_handler))

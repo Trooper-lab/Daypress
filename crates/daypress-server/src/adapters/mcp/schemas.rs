@@ -181,7 +181,7 @@ pub fn mcp_tools_manifest() -> Value {
             },
             {
                 "name": "daypress_list_forms",
-                "description": "List all FormStudio forms in Daypress with their field schemas, multi-step settings, and submission counts.",
+                "description": "List all Daypress forms with their field schemas, multi-step settings, shortcodes, submission counts, and linked page/template placements.",
                 "inputSchema": {
                     "type": "object",
                     "properties": {}
@@ -189,7 +189,7 @@ pub fn mcp_tools_manifest() -> Value {
             },
             {
                 "name": "daypress_get_form",
-                "description": "Retrieve a single FormStudio form by numeric ID.",
+                "description": "Retrieve a single Daypress form by numeric ID, including parsed fields, redacted settings, shortcode, and linked page/template placements.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["id"],
@@ -200,20 +200,24 @@ pub fn mcp_tools_manifest() -> Value {
             },
             {
                 "name": "daypress_create_form",
-                "description": "Create a new FormStudio form with a JSON array of fields (`FormFieldSchema`) and optional `FormSettings` JSON.",
+                "description": "Create a new Daypress form from either a custom `fields` array (`FormFieldSchema`) or a starter `preset` ('contact', 'quote', 'lead_funnel', 'callback', 'newsletter', 'application', 'blank'), with optional `settings` and optional 1-step `attach_to_post_id` linking.",
                 "inputSchema": {
                     "type": "object",
-                    "required": ["title", "fields"],
+                    "required": ["title"],
                     "properties": {
                         "title": { "type": "string" },
-                        "fields": { "type": "array", "description": "Array of FormFieldSchema objects" },
-                        "settings": { "type": "object", "description": "Optional FormSettings object" }
+                        "preset": { "type": "string", "description": "Optional starter template ('contact', 'quote', 'callback', 'newsletter', 'application', 'blank') used when fields is omitted" },
+                        "fields": { "type": "array", "description": "Array of FormFieldSchema objects (required unless preset is provided)" },
+                        "settings": { "type": "object", "description": "Optional FormSettings object" },
+                        "attach_to_post_id": { "type": "integer", "description": "Optional page/post ID to immediately attach this form to" },
+                        "attach_position": { "type": "string", "enum": ["append", "prepend"], "default": "append" },
+                        "attach_heading": { "type": "string", "description": "Optional heading inserted above the attached form" }
                     }
                 }
             },
             {
                 "name": "daypress_update_form",
-                "description": "Update an existing FormStudio form's title, fields array, or settings object by ID.",
+                "description": "Update an existing Daypress form's title, fields array, or partial settings object by ID (unspecified settings keys are preserved), with optional 1-step `attach_to_post_id` linking.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["id"],
@@ -221,7 +225,35 @@ pub fn mcp_tools_manifest() -> Value {
                         "id": { "type": "integer" },
                         "title": { "type": "string" },
                         "fields": { "type": "array" },
-                        "settings": { "type": "object" }
+                        "settings": { "type": "object" },
+                        "attach_to_post_id": { "type": "integer", "description": "Optional page/post ID to immediately attach this form to" },
+                        "attach_position": { "type": "string", "enum": ["append", "prepend"], "default": "append" },
+                        "attach_heading": { "type": "string", "description": "Optional heading inserted above the attached form" }
+                    }
+                }
+            },
+            {
+                "name": "daypress_attach_form",
+                "description": "Link/embed an existing Daypress form onto any page or post. Automatically adapts to Block Editor ([daypress_form id=\"X\"]), DayStudio Flow AST (native Form section), or DayCanvas AST.",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["form_id", "post_id"],
+                    "properties": {
+                        "form_id": { "type": "integer", "description": "Numeric form ID to attach" },
+                        "post_id": { "type": "integer", "description": "Target page or post ID" },
+                        "position": { "type": "string", "enum": ["append", "prepend"], "default": "append" },
+                        "heading": { "type": "string", "description": "Optional heading placed above the form" }
+                    }
+                }
+            },
+            {
+                "name": "daypress_delete_form",
+                "description": "Delete a Daypress form and its associated submissions by numeric ID.",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["id"],
+                    "properties": {
+                        "id": { "type": "integer", "description": "Numeric form ID to delete" }
                     }
                 }
             },
@@ -611,6 +643,68 @@ pub fn mcp_tools_manifest() -> Value {
                             "default": 25,
                             "description": "Number of timed iterations per workload (5..=500)."
                         }
+                    }
+                }
+            },
+            {
+                "name": "daypress_get_email_status",
+                "description": "Inspect this site's active 2-tier email configuration (Agency Relay vs Custom override), effective provider (postmark/resend/ses/smtp), delivery safety mode (live/catch_all/log_only), staging guard, masked encrypted secret status (never plaintext), retry queue counts, and metadata-only delivery logs.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "logs_limit": {
+                            "type": "integer",
+                            "default": 20,
+                            "description": "Number of recent metadata-only delivery log rows to include (0..=200)."
+                        },
+                        "queue_limit": {
+                            "type": "integer",
+                            "default": 20,
+                            "description": "Number of recent retry queue rows to include (0..=100)."
+                        }
+                    }
+                }
+            },
+            {
+                "name": "daypress_update_email_settings",
+                "description": "Update this site's email delivery settings (Agency Relay inheritance or Custom per-site override with Postmark, Resend, AWS SES, or SMTP), delivery safety mode (inherit/live/catch_all/log_only), custom From/Reply-To, and AEAD-encrypted provider credentials. Never echoes plaintext secrets back.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "source": { "type": "string", "enum": ["agency", "custom"] },
+                        "provider": { "type": "string", "enum": ["none", "postmark", "resend", "ses", "smtp"] },
+                        "delivery_mode": { "type": "string", "enum": ["inherit", "live", "catch_all", "log_only"] },
+                        "catch_all_to": { "type": "string" },
+                        "from_email": { "type": "string" },
+                        "from_name": { "type": "string" },
+                        "reply_to": { "type": "string" },
+                        "postmark_stream": { "type": "string" },
+                        "ses_region": { "type": "string" },
+                        "ses_auth_mode": { "type": "string", "enum": ["sigv4", "smtp"] },
+                        "ses_smtp_user": { "type": "string" },
+                        "smtp_host": { "type": "string" },
+                        "smtp_port": { "type": "integer" },
+                        "smtp_security": { "type": "string", "enum": ["starttls", "tls", "none"] },
+                        "smtp_user": { "type": "string" },
+                        "retention_days": { "type": "integer" },
+                        "postmark_token": { "type": "string", "description": "AEAD encrypted on save; never returned." },
+                        "resend_api_key": { "type": "string", "description": "AEAD encrypted on save; never returned." },
+                        "ses_access_key_id": { "type": "string", "description": "AEAD encrypted on save; never returned." },
+                        "ses_secret_access_key": { "type": "string", "description": "AEAD encrypted on save; never returned." },
+                        "ses_smtp_password": { "type": "string", "description": "AEAD encrypted on save; never returned." },
+                        "smtp_password": { "type": "string", "description": "AEAD encrypted on save; never returned." },
+                        "clear_secrets": { "type": "array", "items": { "type": "string" } }
+                    }
+                }
+            },
+            {
+                "name": "daypress_send_test_email",
+                "description": "Send a synchronous diagnostic test email (bypassing the retry queue) to verify the active email transport. Always honors log_only and catch_all safety modes.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "to": { "type": "string", "description": "Recipient email address (defaults to site admin_email)." },
+                        "subject": { "type": "string", "description": "Optional custom subject line." }
                     }
                 }
             }

@@ -508,11 +508,16 @@ impl Database {
         let rows = {
             let conn = self.conn.lock().unwrap();
             let _ = conn.execute(
+                "DELETE FROM daypress_crm_sync_queue WHERE form_id = ?1",
+                params![id],
+            );
+            let _ = conn.execute(
                 "DELETE FROM daypress_form_entries WHERE form_id = ?1",
                 params![id],
             );
             conn.execute("DELETE FROM daypress_forms WHERE id = ?1", params![id])?
         };
+        let _ = self.delete_secret(&format!("captcha_secret_key:form:{id}"));
         for root_dir in ["data", "uploads"] {
             let upload_dir = Path::new(root_dir)
                 .join("form-submissions")
@@ -523,6 +528,519 @@ impl Database {
         }
         self.invalidate_hot_cache("form_deleted");
         Ok(rows > 0)
+    }
+
+    pub fn duplicate_form_record(&self, id: i64) -> Result<Option<i64>> {
+        let Some(existing) = self.get_form(id)? else {
+            return Ok(None);
+        };
+        let fields: Vec<FormFieldSchema> =
+            serde_json::from_str(&existing.schema_json).unwrap_or_default();
+        let mut settings: FormSettings =
+            serde_json::from_str(&existing.settings_json).unwrap_or_default();
+        settings.captcha_secret_key.clear();
+        let copy_title = format!("{} (Copy)", existing.title.trim());
+        let new_id = self.save_form_record(&CreateFormRequest {
+            id: None,
+            title: copy_title,
+            fields,
+            settings,
+        })?;
+        Ok(Some(new_id))
+    }
+
+    pub fn list_form_unread_counts(&self) -> Result<std::collections::HashMap<i64, i64>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT form_id, COUNT(*) FROM daypress_form_entries WHERE COALESCE(status, 'unread') = 'unread' GROUP BY form_id",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut map = std::collections::HashMap::new();
+        for (fid, cnt) in rows.flatten() {
+            map.insert(fid, cnt);
+        }
+        Ok(map)
+    }
+
+    pub fn count_failed_form_emails(&self) -> Result<i64> {
+        let conn = self.conn.lock().unwrap();
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM daypress_form_entries WHERE COALESCE(email_status, '') = 'failed' AND COALESCE(status, 'unread') NOT IN ('spam', 'trash')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        Ok(count)
+    }
+
+    /// Scans published/draft pages, posts, CPTs, and theme templates to find every location
+    /// where each FormStudio form is embedded (via shortcode, AST Form node, or submit action).
+    pub fn list_form_placements(
+        &self,
+    ) -> Result<std::collections::HashMap<i64, Vec<FormPlacement>>> {
+        let forms = self.list_forms().unwrap_or_default();
+        let default_form_id = forms.first().map(|(f, _)| f.id);
+        let page_on_front: i64 = self
+            .get_option("page_on_front")
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0);
+
+        let mut placements: std::collections::HashMap<i64, Vec<FormPlacement>> =
+            std::collections::HashMap::new();
+        let mut seen: std::collections::HashSet<(i64, String, i64)> =
+            std::collections::HashSet::new();
+
+        let conn = self.conn.lock().unwrap();
+
+        // 1. Scan posts/pages/CPTs (both post_content and layout_json/_daypress_layout)
+        let mut post_stmt = conn.prepare(
+            r#"SELECT p.ID, p.post_title, p.post_name, p.post_type, p.post_status, p.post_content,
+                      COALESCE(NULLIF(TRIM(p.layout_json), ''),
+                               (SELECT pm.meta_value FROM postmeta pm WHERE pm.post_id = p.ID AND pm.meta_key = '_daypress_layout' LIMIT 1),
+                               '')
+               FROM posts p
+               WHERE p.post_status != 'trash'
+                 AND p.post_type NOT IN ('revision', 'attachment', 'nav_menu_item')
+               ORDER BY p.ID ASC"#,
+        )?;
+        let post_rows: Vec<(i64, String, String, String, String, String, String)> = post_stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                ))
+            })?
+            .flatten()
+            .collect();
+
+        for (pid, title, slug, post_type, status, content, layout_json) in post_rows {
+            let layout_opt = (!layout_json.trim().is_empty()).then_some(layout_json.as_str());
+            let editor_mode =
+                Self::resolve_editor_mode_with_conn(&conn, pid, layout_opt, &content).to_string();
+
+            let mut found_ids: Vec<(i64, &'static str)> = Vec::new();
+            if (editor_mode == "daystudio" || editor_mode == "canvas") && layout_opt.is_some() {
+                for fid in extract_form_ids_from_layout_str(&layout_json, default_form_id) {
+                    found_ids.push((fid, "ast_form"));
+                }
+            }
+            for fid in extract_form_ids_from_text(&content, default_form_id) {
+                if !found_ids.iter().any(|(existing, _)| *existing == fid) {
+                    found_ids.push((fid, "shortcode"));
+                }
+            }
+            if found_ids.is_empty() {
+                continue;
+            }
+            let edit_url = match editor_mode.as_str() {
+                "daystudio" => format!("/d-admin/builder?post={pid}"),
+                "canvas" => format!("/d-admin/canvas?post={pid}"),
+                _ => format!("/d-admin/post?post={pid}&action=edit&post_type={post_type}"),
+            };
+            let view_url = if pid == page_on_front {
+                "/".to_string()
+            } else if slug.trim().is_empty() {
+                format!("/?p={pid}")
+            } else if matches!(post_type.as_str(), "post" | "page") {
+                format!("/{slug}/")
+            } else {
+                format!("/{post_type}/{slug}/")
+            };
+            let display_title = if title.trim().is_empty() {
+                format!("(Untitled #{pid})")
+            } else {
+                title
+            };
+            for (fid, kind) in found_ids {
+                if seen.insert((fid, post_type.clone(), pid)) {
+                    placements.entry(fid).or_default().push(FormPlacement {
+                        target_type: post_type.clone(),
+                        target_id: pid,
+                        title: display_title.clone(),
+                        slug: slug.clone(),
+                        status: status.clone(),
+                        editor_mode: editor_mode.clone(),
+                        placement_kind: kind.to_string(),
+                        edit_url: edit_url.clone(),
+                        view_url: view_url.clone(),
+                    });
+                }
+            }
+        }
+
+        // 2. Scan dynamic theme templates, headers, footers, symbols, and popups
+        if let Ok(mut tpl_stmt) = conn.prepare(
+            "SELECT id, title, template_type, status, COALESCE(layout_json, ''), COALESCE(rendered_html, '') FROM daypress_templates WHERE COALESCE(status, 'publish') != 'trash' ORDER BY id ASC",
+        ) {
+            if let Ok(tpl_rows) = tpl_stmt.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                ))
+            }) {
+                for row in tpl_rows.flatten() {
+                    let (tid, title, tpl_type, status, layout_json, rendered_html) = row;
+                    let mut found_ids =
+                        extract_form_ids_from_layout_str(&layout_json, default_form_id);
+                    for fid in extract_form_ids_from_text(&rendered_html, default_form_id) {
+                        if !found_ids.contains(&fid) {
+                            found_ids.push(fid);
+                        }
+                    }
+                    let kind = if tpl_type == "popup" {
+                        "popup"
+                    } else {
+                        "template"
+                    };
+                    let edit_url = format!("/d-admin/builder?template_id={tid}");
+                    let display_title = if title.trim().is_empty() {
+                        format!("Template #{tid}")
+                    } else {
+                        title
+                    };
+                    for fid in found_ids {
+                        let key_type = format!("template:{tpl_type}");
+                        if seen.insert((fid, key_type.clone(), tid)) {
+                            placements.entry(fid).or_default().push(FormPlacement {
+                                target_type: key_type,
+                                target_id: tid,
+                                title: display_title.clone(),
+                                slug: tpl_type.clone(),
+                                status: status.clone(),
+                                editor_mode: "template".to_string(),
+                                placement_kind: kind.to_string(),
+                                edit_url: edit_url.clone(),
+                                view_url: String::new(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(placements)
+    }
+
+    pub fn list_form_attach_targets(&self) -> Result<Vec<FormAttachTarget>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            r#"SELECT p.ID, p.post_title, p.post_name, p.post_type, p.post_status, p.post_content,
+                      COALESCE(NULLIF(TRIM(p.layout_json), ''),
+                               (SELECT pm.meta_value FROM postmeta pm WHERE pm.post_id = p.ID AND pm.meta_key = '_daypress_layout' LIMIT 1),
+                               '')
+               FROM posts p
+               WHERE p.post_status != 'trash'
+                 AND p.post_type NOT IN ('revision', 'attachment', 'nav_menu_item')
+               ORDER BY CASE WHEN p.post_type = 'page' THEN 0 WHEN p.post_type = 'post' THEN 1 ELSE 2 END,
+                        CASE WHEN p.post_status = 'publish' THEN 0 ELSE 1 END,
+                        p.post_title ASC
+               LIMIT 250"#,
+        )?;
+        let rows: Vec<(i64, String, String, String, String, String, String)> = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                ))
+            })?
+            .flatten()
+            .collect();
+        Ok(rows
+            .into_iter()
+            .map(
+                |(id, raw_title, slug, post_type, status, content, layout_json)| {
+                    let layout_opt =
+                        (!layout_json.trim().is_empty()).then_some(layout_json.as_str());
+                    let editor_mode =
+                        Self::resolve_editor_mode_with_conn(&conn, id, layout_opt, &content)
+                            .to_string();
+                    FormAttachTarget {
+                        id,
+                        title: if raw_title.trim().is_empty() {
+                            format!("(Untitled #{id})")
+                        } else {
+                            raw_title
+                        },
+                        slug,
+                        post_type,
+                        status,
+                        editor_mode,
+                    }
+                },
+            )
+            .collect())
+    }
+
+    /// Attaches an existing FormStudio form to a post or page, adapting automatically to
+    /// Block/Classic content (`[daypress_form id="X"]`), DayStudio Flow AST, or DayCanvas AST.
+    /// Idempotent: if `form_id` is already embedded on `post_id`, returns the existing placement
+    /// without inserting a duplicate.
+    pub fn attach_form_to_post(
+        &self,
+        form_id: i64,
+        post_id: i64,
+        position: &str,
+        heading: Option<&str>,
+    ) -> Result<FormPlacement> {
+        let Some(form) = self.get_form(form_id)? else {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        };
+        let form_settings: FormSettings =
+            serde_json::from_str(&form.settings_json).unwrap_or_default();
+
+        let (
+            post_title,
+            post_slug,
+            post_type,
+            post_status,
+            post_content,
+            existing_layout_str,
+            resolved_mode,
+        ) = {
+            let conn = self.conn.lock().unwrap();
+            let row = conn.query_row(
+                r#"SELECT p.post_title, p.post_name, p.post_type, p.post_status, p.post_content,
+                          COALESCE(NULLIF(TRIM(p.layout_json), ''),
+                                   (SELECT pm.meta_value FROM postmeta pm WHERE pm.post_id = p.ID AND pm.meta_key = '_daypress_layout' LIMIT 1),
+                                   '')
+                   FROM posts p
+                   WHERE p.ID = ?1
+                     AND p.post_status != 'trash'
+                     AND p.post_type NOT IN ('revision', 'attachment', 'nav_menu_item')"#,
+                params![post_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                    ))
+                },
+            )?;
+            let layout_opt = (!row.5.trim().is_empty()).then_some(row.5.as_str());
+            let mode =
+                Self::resolve_editor_mode_with_conn(&conn, post_id, layout_opt, &row.4).to_string();
+            (row.0, row.1, row.2, row.3, row.4, row.5, mode)
+        };
+
+        let heading_opt = heading
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+        let prepend =
+            position.eq_ignore_ascii_case("prepend") || position.eq_ignore_ascii_case("top");
+
+        let mut placement_kind = "shortcode".to_string();
+        let mut final_editor_mode = resolved_mode;
+
+        if (final_editor_mode == "daystudio" || final_editor_mode == "canvas")
+            && !existing_layout_str.trim().is_empty()
+        {
+            if let Ok(mut layout) =
+                serde_json::from_str::<daypress_ast::DaypressLayout>(&existing_layout_str)
+            {
+                let already_present =
+                    extract_form_ids_from_layout_str(&existing_layout_str, None).contains(&form_id);
+                if already_present {
+                    let conn = self.conn.lock().unwrap();
+                    Self::activate_builtin_plugin_with_conn(&conn, "daypress-forms");
+                    placement_kind = "ast_form".to_string();
+                } else {
+                    let ts_ms = Utc::now().timestamp_millis();
+                    let form_node = daypress_ast::DaypressNode {
+                        id: format!("dp-form-embed-{form_id}-{ts_ms}"),
+                        kind: daypress_ast::NodeKind::Form {
+                            form_id,
+                            title: heading_opt.clone(),
+                            button_text: Some(form_settings.submit_label.clone()),
+                            endpoint: None,
+                        },
+                        styles: daypress_ast::StyleProperties::default(),
+                        children: Vec::new(),
+                    };
+
+                    if let Some(canvas_node) = layout
+                        .root
+                        .children
+                        .iter_mut()
+                        .find(|n| matches!(n.kind, daypress_ast::NodeKind::Canvas { .. }))
+                    {
+                        let design_width = match canvas_node.kind {
+                            daypress_ast::NodeKind::Canvas { design_width, .. } => {
+                                design_width.max(600) as f64
+                            }
+                            _ => 1200.0,
+                        };
+                        let form_w = 520.0_f64.min((design_width - 80.0).max(320.0));
+                        let form_h = 460.0_f64;
+                        let form_left = ((design_width - form_w) / 2.0).round().max(40.0);
+                        let max_bottom = canvas_node
+                            .children
+                            .iter()
+                            .map(|c| {
+                                let t = parse_px_val(c.styles.top.as_deref()).unwrap_or(0.0);
+                                let h = parse_px_val(c.styles.height.as_deref()).unwrap_or(180.0);
+                                (t + h).max(0.0)
+                            })
+                            .fold(0.0_f64, f64::max);
+                        let form_top = if prepend || canvas_node.children.is_empty() {
+                            80.0
+                        } else {
+                            (max_bottom + 40.0).round().max(80.0)
+                        };
+                        let needed_canvas_h = (form_top + form_h + 60.0).round();
+                        let cur_canvas_h =
+                            parse_px_val(canvas_node.styles.height.as_deref()).unwrap_or(0.0);
+                        if needed_canvas_h > cur_canvas_h {
+                            canvas_node.styles.height =
+                                Some(format!("{}px", needed_canvas_h as i64));
+                        }
+
+                        let mut canvas_form = form_node;
+                        canvas_form.styles.width = Some(format!("{}px", form_w as i64));
+                        canvas_form.styles.height = Some(format!("{}px", form_h as i64));
+                        canvas_form.styles.left = Some(format!("{}px", form_left as i64));
+                        canvas_form.styles.top = Some(format!("{}px", form_top as i64));
+                        canvas_node.children.push(canvas_form);
+                        final_editor_mode = "canvas".to_string();
+                    } else {
+                        let container_node = daypress_ast::DaypressNode {
+                            id: format!("dp-form-container-{form_id}-{ts_ms}"),
+                            kind: daypress_ast::NodeKind::Container,
+                            styles: daypress_ast::StyleProperties {
+                                max_width: Some("760px".to_string()),
+                                margin: Some(daypress_ast::Spacing {
+                                    top: Some("0".to_string()),
+                                    right: Some("auto".to_string()),
+                                    bottom: Some("0".to_string()),
+                                    left: Some("auto".to_string()),
+                                }),
+                                ..Default::default()
+                            },
+                            children: vec![form_node],
+                        };
+                        let section_node = daypress_ast::DaypressNode {
+                            id: format!("dp-form-section-{form_id}-{ts_ms}"),
+                            kind: daypress_ast::NodeKind::Section,
+                            styles: daypress_ast::StyleProperties {
+                                padding: Some(daypress_ast::Spacing {
+                                    top: Some("40px".to_string()),
+                                    right: Some("24px".to_string()),
+                                    bottom: Some("40px".to_string()),
+                                    left: Some("24px".to_string()),
+                                }),
+                                ..Default::default()
+                            },
+                            children: vec![container_node],
+                        };
+                        if prepend {
+                            layout.root.children.insert(0, section_node);
+                        } else {
+                            layout.root.children.push(section_node);
+                        }
+                        final_editor_mode = "daystudio".to_string();
+                    }
+
+                    let next_json = serde_json::to_string(&layout).unwrap_or(existing_layout_str);
+                    let rendered_html = daypress_ast::render_layout_to_html(&layout);
+                    self.save_post_layout(post_id, &next_json, Some(&rendered_html))?;
+                    {
+                        let conn = self.conn.lock().unwrap();
+                        Self::activate_builtin_plugin_with_conn(&conn, "daypress-forms");
+                    }
+                    placement_kind = "ast_form".to_string();
+                }
+            } else {
+                // Fallback to shortcode embed if layout_json is malformed
+                let already_present =
+                    extract_form_ids_from_text(&post_content, None).contains(&form_id);
+                let conn = self.conn.lock().unwrap();
+                if !already_present {
+                    let snippet = build_form_shortcode_block(form_id, heading_opt.as_deref());
+                    let updated_content =
+                        merge_shortcode_into_content(&post_content, &snippet, prepend);
+                    let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                    conn.execute(
+                        "UPDATE posts SET post_content = ?1, post_modified = ?2, post_modified_gmt = ?2 WHERE ID = ?3",
+                        params![updated_content, now, post_id],
+                    )?;
+                }
+                Self::activate_builtin_plugin_with_conn(&conn, "daypress-forms");
+            }
+        } else {
+            let already_present =
+                extract_form_ids_from_text(&post_content, None).contains(&form_id);
+            let conn = self.conn.lock().unwrap();
+            if !already_present {
+                let snippet = build_form_shortcode_block(form_id, heading_opt.as_deref());
+                let updated_content =
+                    merge_shortcode_into_content(&post_content, &snippet, prepend);
+                let now = Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                conn.execute(
+                    "UPDATE posts SET post_content = ?1, post_modified = ?2, post_modified_gmt = ?2 WHERE ID = ?3",
+                    params![updated_content, now, post_id],
+                )?;
+            }
+            Self::activate_builtin_plugin_with_conn(&conn, "daypress-forms");
+        }
+
+        self.invalidate_hot_cache("form_attached_to_post");
+
+        let page_on_front: i64 = self
+            .get_option("page_on_front")
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0);
+        let edit_url = match final_editor_mode.as_str() {
+            "daystudio" => format!("/d-admin/builder?post={post_id}"),
+            "canvas" => format!("/d-admin/canvas?post={post_id}"),
+            _ => format!("/d-admin/post?post={post_id}&action=edit&post_type={post_type}"),
+        };
+        let view_url = if post_id == page_on_front {
+            "/".to_string()
+        } else if post_slug.trim().is_empty() {
+            format!("/?p={post_id}")
+        } else if matches!(post_type.as_str(), "post" | "page") {
+            format!("/{post_slug}/")
+        } else {
+            format!("/{post_type}/{post_slug}/")
+        };
+
+        Ok(FormPlacement {
+            target_type: post_type,
+            target_id: post_id,
+            title: if post_title.trim().is_empty() {
+                format!("(Untitled #{post_id})")
+            } else {
+                post_title
+            },
+            slug: post_slug,
+            status: post_status,
+            editor_mode: final_editor_mode,
+            placement_kind,
+            edit_url,
+            view_url,
+        })
     }
 
     pub fn get_form_entry_by_id(&self, entry_id: i64) -> Result<Option<FormEntryItem>> {
@@ -1761,7 +2279,16 @@ impl Database {
     pub fn get_email_logs(&self, limit: i64) -> Result<Vec<EmailLogEntry>> {
         let conn = self.conn.lock().unwrap();
         let mut stmt = conn.prepare(
-            "SELECT id, recipient, subject, transport, status, latency_ms, error_message, created_at FROM daypress_email_log ORDER BY id DESC LIMIT ?1",
+            r#"SELECT id, recipient, subject, transport, status, latency_ms, error_message, created_at,
+                      COALESCE(delivery_mode, 'live'),
+                      COALESCE(effective_recipient, ''),
+                      COALESCE(from_email, ''),
+                      COALESCE(reply_to, ''),
+                      provider_message_id,
+                      COALESCE(source, 'site'),
+                      COALESCE(category, 'transactional')
+               FROM daypress_email_log
+               ORDER BY id DESC LIMIT ?1"#,
         )?;
         let rows = stmt.query_map(params![limit], |r| {
             Ok(EmailLogEntry {
@@ -1773,9 +2300,436 @@ impl Database {
                 latency_ms: r.get(5)?,
                 error_message: r.get(6)?,
                 created_at: r.get(7)?,
+                delivery_mode: r.get(8)?,
+                effective_recipient: r.get(9)?,
+                from_email: r.get(10)?,
+                reply_to: r.get(11)?,
+                provider_message_id: r.get(12)?,
+                source: r.get(13)?,
+                category: r.get(14)?,
             })
         })?;
         Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+}
+
+fn collect_ast_form_ids(val: &serde_json::Value, out: &mut Vec<i64>, default_form_id: Option<i64>) {
+    match val {
+        serde_json::Value::Object(map) => {
+            let is_form_node = map
+                .get("type")
+                .and_then(|v| v.as_str())
+                .is_some_and(|t| t == "Form" || t == "NativeForm");
+            if is_form_node {
+                let fid = map
+                    .get("data")
+                    .and_then(|d| d.get("form_id"))
+                    .or_else(|| map.get("form_id"))
+                    .and_then(|v| {
+                        v.as_i64()
+                            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+                    })
+                    .filter(|&id| id > 0)
+                    .or(default_form_id);
+                if let Some(id) = fid {
+                    if !out.contains(&id) {
+                        out.push(id);
+                    }
+                }
+            }
+            // Also detect shortcodes inside Text / CustomHtml / Shortcode nodes
+            for key in ["content_html", "raw", "code", "html"] {
+                if let Some(s) = map.get(key).and_then(|v| v.as_str()) {
+                    for fid in extract_form_ids_from_text(s, default_form_id) {
+                        if !out.contains(&fid) {
+                            out.push(fid);
+                        }
+                    }
+                }
+            }
+            for child in map.values() {
+                collect_ast_form_ids(child, out, default_form_id);
+            }
+        }
+        serde_json::Value::Array(arr) => {
+            for item in arr {
+                collect_ast_form_ids(item, out, default_form_id);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn extract_form_ids_from_layout_str(raw: &str, default_form_id: Option<i64>) -> Vec<i64> {
+    let mut out = Vec::new();
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return out;
+    }
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        collect_ast_form_ids(&val, &mut out, default_form_id);
+    }
+    out
+}
+
+fn parse_px_val(opt: Option<&str>) -> Option<f64> {
+    let raw = opt?.trim();
+    let stripped = raw.strip_suffix("px").unwrap_or(raw).trim();
+    stripped.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn extract_form_ids_from_text(text: &str, default_form_id: Option<i64>) -> Vec<i64> {
+    let mut out = Vec::new();
+    if text.trim().is_empty() {
+        return out;
+    }
+    static SC_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static ID_ATTR_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let sc_re =
+        SC_RE.get_or_init(|| regex::Regex::new(r#"\[daypress_form(?:\s+([^\]]*))?\]"#).unwrap());
+    let id_attr_re =
+        ID_ATTR_RE.get_or_init(|| regex::Regex::new(r#"\bid\s*=\s*["']?(\d+)["']?"#).unwrap());
+    for cap in sc_re.captures_iter(text) {
+        let fid = cap
+            .get(1)
+            .and_then(|attrs| id_attr_re.captures(attrs.as_str()))
+            .and_then(|c| c.get(1))
+            .and_then(|m| m.as_str().parse::<i64>().ok())
+            .filter(|&id| id > 0)
+            .or(default_form_id);
+        if let Some(id) = fid {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+
+    static ATTR_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let attr_re = ATTR_RE.get_or_init(|| {
+        regex::Regex::new(r#"(?:data-form-id=["'](\d+)["']|/forms/(\d+)/submit)"#).unwrap()
+    });
+    for cap in attr_re.captures_iter(text) {
+        let fid = cap
+            .get(1)
+            .or_else(|| cap.get(2))
+            .and_then(|m| m.as_str().parse::<i64>().ok())
+            .filter(|&id| id > 0);
+        if let Some(id) = fid {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+
+fn build_form_shortcode_block(form_id: i64, heading: Option<&str>) -> String {
+    let mut block = String::new();
+    if let Some(h) = heading.map(str::trim).filter(|s| !s.is_empty()) {
+        block.push_str(&format!(
+            "<!-- wp:heading -->\n<h2>{}</h2>\n<!-- /wp:heading -->\n\n",
+            crate::templates::utils::escape_html(h)
+        ));
+    }
+    block.push_str(&format!(
+        "<!-- wp:shortcode -->\n[daypress_form id=\"{form_id}\"]\n<!-- /wp:shortcode -->"
+    ));
+    block
+}
+
+fn merge_shortcode_into_content(existing: &str, snippet: &str, prepend: bool) -> String {
+    let trimmed = existing.trim();
+    if trimmed.is_empty() {
+        snippet.to_string()
+    } else if prepend {
+        format!("{snippet}\n\n{trimmed}")
+    } else {
+        format!("{trimmed}\n\n{snippet}")
+    }
+}
+
+/// Canonical starter form presets shared by the Form Builder UI and MCP `daypress_create_form`.
+pub fn starter_form_preset(preset: &str) -> (String, Vec<FormFieldSchema>, FormSettings) {
+    match preset.trim().to_ascii_lowercase().as_str() {
+        "quote" | "lead_funnel" | "funnel" => {
+            let mut timeline_scores = std::collections::HashMap::new();
+            timeline_scores.insert("Within 30 days".to_string(), 6);
+            timeline_scores.insert("1–3 months".to_string(), 4);
+            timeline_scores.insert("Just exploring".to_string(), 1);
+            (
+                "Quote Request Funnel".to_string(),
+                vec![
+                    FormFieldSchema {
+                        name: "project_type".to_string(),
+                        label: "What can we help you with?".to_string(),
+                        field_type: "radio".to_string(),
+                        required: true,
+                        options: vec![
+                            "New Website".to_string(),
+                            "Redesign".to_string(),
+                            "Lead Generation".to_string(),
+                        ],
+                        auto_advance: true,
+                        width: "full".to_string(),
+                        step: 1,
+                        ..Default::default()
+                    },
+                    FormFieldSchema {
+                        name: "timeline".to_string(),
+                        label: "Target timeline".to_string(),
+                        field_type: "radio".to_string(),
+                        required: true,
+                        options: vec![
+                            "Within 30 days".to_string(),
+                            "1–3 months".to_string(),
+                            "Just exploring".to_string(),
+                        ],
+                        option_scores: timeline_scores,
+                        width: "full".to_string(),
+                        step: 1,
+                        ..Default::default()
+                    },
+                    FormFieldSchema {
+                        name: "budget".to_string(),
+                        label: "Estimated budget".to_string(),
+                        field_type: "range".to_string(),
+                        min: Some(1500.0),
+                        max: Some(25000.0),
+                        step_increment: Some(500.0),
+                        default_value: "5000".to_string(),
+                        unit_prefix: "€".to_string(),
+                        width: "full".to_string(),
+                        step: 2,
+                        ..Default::default()
+                    },
+                    FormFieldSchema {
+                        name: "full_name".to_string(),
+                        label: "Full Name".to_string(),
+                        field_type: "text".to_string(),
+                        required: true,
+                        placeholder: "Alex van Dijk".to_string(),
+                        width: "half".to_string(),
+                        step: 2,
+                        ..Default::default()
+                    },
+                    FormFieldSchema {
+                        name: "email".to_string(),
+                        label: "Work Email".to_string(),
+                        field_type: "email".to_string(),
+                        required: true,
+                        placeholder: "alex@company.nl".to_string(),
+                        validator_preset: "email".to_string(),
+                        width: "half".to_string(),
+                        step: 2,
+                        ..Default::default()
+                    },
+                    FormFieldSchema {
+                        name: "phone".to_string(),
+                        label: "Phone Number".to_string(),
+                        field_type: "tel".to_string(),
+                        placeholder: "+31 6 12345678".to_string(),
+                        width: "half".to_string(),
+                        step: 2,
+                        ..Default::default()
+                    },
+                    FormFieldSchema {
+                        name: "postcode".to_string(),
+                        label: "Postcode".to_string(),
+                        field_type: "text".to_string(),
+                        placeholder: "1012 AB".to_string(),
+                        validator_preset: "nl_postcode".to_string(),
+                        width: "half".to_string(),
+                        step: 2,
+                        ..Default::default()
+                    },
+                    FormFieldSchema {
+                        name: "privacy_consent".to_string(),
+                        label: "I agree that my details may be used to prepare this quote."
+                            .to_string(),
+                        field_type: "consent".to_string(),
+                        required: true,
+                        width: "full".to_string(),
+                        step: 2,
+                        ..Default::default()
+                    },
+                ],
+                FormSettings {
+                    submit_label: "Request Quote".to_string(),
+                    success_message:
+                        "Thank you! We received your request and will reply within one business day."
+                            .to_string(),
+                    step_titles: vec![
+                        "Project Scope".to_string(),
+                        "Budget & Contact".to_string(),
+                    ],
+                    lead_scoring_enabled: true,
+                    conversion_event_name: "generate_lead".to_string(),
+                    ..Default::default()
+                },
+            )
+        }
+        "callback" => (
+            "Callback Request".to_string(),
+            vec![
+                FormFieldSchema {
+                    name: "name".to_string(),
+                    label: "Your Name".to_string(),
+                    field_type: "text".to_string(),
+                    required: true,
+                    width: "half".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+                FormFieldSchema {
+                    name: "phone".to_string(),
+                    label: "Phone Number".to_string(),
+                    field_type: "tel".to_string(),
+                    required: true,
+                    placeholder: "06 12345678".to_string(),
+                    width: "half".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+                FormFieldSchema {
+                    name: "preferred_time".to_string(),
+                    label: "Best time to call".to_string(),
+                    field_type: "select".to_string(),
+                    options: vec![
+                        "Morning (09:00–12:00)".to_string(),
+                        "Afternoon (12:00–17:00)".to_string(),
+                        "Any time today".to_string(),
+                    ],
+                    width: "full".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+            ],
+            FormSettings {
+                submit_label: "Call Me Back".to_string(),
+                success_message: "Got it — we will call you back shortly.".to_string(),
+                ..Default::default()
+            },
+        ),
+        "newsletter" => (
+            "Newsletter Signup".to_string(),
+            vec![
+                FormFieldSchema {
+                    name: "first_name".to_string(),
+                    label: "First Name".to_string(),
+                    field_type: "text".to_string(),
+                    width: "half".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+                FormFieldSchema {
+                    name: "email".to_string(),
+                    label: "Email Address".to_string(),
+                    field_type: "email".to_string(),
+                    required: true,
+                    validator_preset: "email".to_string(),
+                    width: "half".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+            ],
+            FormSettings {
+                submit_label: "Subscribe".to_string(),
+                success_message: "You are subscribed. Thank you!".to_string(),
+                ..Default::default()
+            },
+        ),
+        "application" | "upload" => (
+            "Application & Document Upload".to_string(),
+            vec![
+                FormFieldSchema {
+                    name: "full_name".to_string(),
+                    label: "Full Name".to_string(),
+                    field_type: "text".to_string(),
+                    required: true,
+                    width: "half".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+                FormFieldSchema {
+                    name: "email".to_string(),
+                    label: "Email Address".to_string(),
+                    field_type: "email".to_string(),
+                    required: true,
+                    width: "half".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+                FormFieldSchema {
+                    name: "attachment".to_string(),
+                    label: "Upload Resume / Document (PDF or DOCX)".to_string(),
+                    field_type: "file".to_string(),
+                    required: true,
+                    accept_extensions: ".pdf,.doc,.docx".to_string(),
+                    max_file_size_mb: 10,
+                    width: "full".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+                FormFieldSchema {
+                    name: "notes".to_string(),
+                    label: "Short Motivation".to_string(),
+                    field_type: "textarea".to_string(),
+                    width: "full".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+            ],
+            FormSettings {
+                submit_label: "Submit Application".to_string(),
+                ..Default::default()
+            },
+        ),
+        "blank" => ("Untitled Form".to_string(), vec![], FormSettings::default()),
+        _ => (
+            "Contact Form".to_string(),
+            vec![
+                FormFieldSchema {
+                    name: "name".to_string(),
+                    label: "Full Name".to_string(),
+                    field_type: "text".to_string(),
+                    required: true,
+                    placeholder: "Your full name".to_string(),
+                    width: "half".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+                FormFieldSchema {
+                    name: "email".to_string(),
+                    label: "Email Address".to_string(),
+                    field_type: "email".to_string(),
+                    required: true,
+                    placeholder: "name@company.com".to_string(),
+                    validator_preset: "email".to_string(),
+                    width: "half".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+                FormFieldSchema {
+                    name: "phone".to_string(),
+                    label: "Phone (Optional)".to_string(),
+                    field_type: "tel".to_string(),
+                    width: "full".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+                FormFieldSchema {
+                    name: "message".to_string(),
+                    label: "Message".to_string(),
+                    field_type: "textarea".to_string(),
+                    required: true,
+                    placeholder: "How can we help?".to_string(),
+                    width: "full".to_string(),
+                    step: 1,
+                    ..Default::default()
+                },
+            ],
+            FormSettings::default(),
+        ),
     }
 }
 

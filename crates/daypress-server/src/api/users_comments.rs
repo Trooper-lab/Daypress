@@ -80,6 +80,7 @@ pub(crate) async fn create_user(
     Json(payload): Json<CreateUserRequest>,
 ) -> Result<(StatusCode, Json<DaypressUserDetail>), AppError> {
     let user = db.create_user(&payload)?;
+    crate::email::spawn_user_welcome_email(&db, &user.username, &user.email, &user.role);
     Ok((StatusCode::CREATED, Json(user)))
 }
 
@@ -175,6 +176,22 @@ pub(crate) async fn create_comment_handler(
         payload.status = Some(if approve { "approved" } else { "hold" }.to_string());
     }
     let comment = db.create_comment(&payload)?;
+    if !auth.as_ref().is_some_and(|u| u.can_edit_content()) {
+        let post_title = db
+            .get_post_by_id(payload.post)
+            .ok()
+            .flatten()
+            .map(|p| p.title.rendered)
+            .unwrap_or_else(|| format!("Post #{}", payload.post));
+        crate::email::spawn_comment_notification_email(
+            &db,
+            &post_title,
+            payload.author_name.as_deref().unwrap_or("Anonymous"),
+            payload.author_email.as_deref().unwrap_or(""),
+            &payload.content,
+            payload.status.as_deref().unwrap_or("hold"),
+        );
+    }
     Ok((StatusCode::CREATED, Json(comment)))
 }
 

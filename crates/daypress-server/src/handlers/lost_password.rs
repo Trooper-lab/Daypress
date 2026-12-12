@@ -43,7 +43,7 @@ pub struct ResetPasswordForm {
 }
 
 fn smtp_ready(db: &Database) -> bool {
-    crate::email::smtp_config(db).is_some()
+    crate::email::is_email_configured(db)
 }
 
 /// Pages that carry a reset token: never cached, never sent on as a referrer.

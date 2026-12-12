@@ -76,6 +76,26 @@ pub trait OptionRepository: Send + Sync {
     fn save_form_record(&self, _req: &CreateFormRequest) -> DomainResult<i64> {
         Err(crate::domain::errors::DomainError::NotFound("mock".into()))
     }
+    fn delete_form(&self, _id: i64) -> DomainResult<bool> {
+        Ok(false)
+    }
+    fn duplicate_form_record(&self, _id: i64) -> DomainResult<Option<i64>> {
+        Ok(None)
+    }
+    fn list_form_placements(
+        &self,
+    ) -> DomainResult<std::collections::HashMap<i64, Vec<FormPlacement>>> {
+        Ok(std::collections::HashMap::new())
+    }
+    fn attach_form_to_post(
+        &self,
+        _form_id: i64,
+        _post_id: i64,
+        _position: &str,
+        _heading: Option<&str>,
+    ) -> DomainResult<FormPlacement> {
+        Err(crate::domain::errors::DomainError::NotFound("mock".into()))
+    }
     fn list_form_entries_filtered(
         &self,
         _form_id: Option<i64>,
@@ -228,6 +248,26 @@ pub trait OptionRepository: Send + Sync {
     }
     fn run_benchmark_json(&self, _iterations: usize) -> DomainResult<serde_json::Value> {
         Ok(serde_json::json!({ "all_slas_met": true, "workloads": [] }))
+    }
+    fn get_email_status_json(
+        &self,
+        _logs_limit: i64,
+        _queue_limit: i64,
+    ) -> DomainResult<serde_json::Value> {
+        Ok(serde_json::json!({ "ready": false }))
+    }
+    fn update_email_settings_json(
+        &self,
+        _payload: &serde_json::Value,
+    ) -> DomainResult<serde_json::Value> {
+        Ok(serde_json::json!({ "ready": false }))
+    }
+    fn send_test_email_json(
+        &self,
+        _to: Option<&str>,
+        _subject: Option<&str>,
+    ) -> DomainResult<serde_json::Value> {
+        Ok(serde_json::json!({ "success": false }))
     }
 }
 

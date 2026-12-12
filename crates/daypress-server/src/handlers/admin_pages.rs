@@ -292,7 +292,13 @@ pub async fn handle_admin_user_new_submit(
 ) -> impl IntoResponse {
     let settings = db.get_settings().unwrap_or_default();
     match db.create_user(&req) {
-        Ok(_) => {
+        Ok(created) => {
+            crate::email::spawn_user_welcome_email(
+                &db,
+                &created.username,
+                &created.email,
+                &created.role,
+            );
             let mut headers = HeaderMap::new();
             headers.insert(header::LOCATION, "/d-admin/users".parse().unwrap());
             (StatusCode::SEE_OTHER, headers, Html(String::new())).into_response()

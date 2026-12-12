@@ -287,6 +287,37 @@ impl crate::ports::output::OptionRepository for Database {
         Database::save_form_record(self, req).map_err(|e| DomainError::Storage(e.to_string()))
     }
 
+    fn delete_form(&self, id: i64) -> DomainResult<bool> {
+        Database::delete_form(self, id).map_err(|e| DomainError::Storage(e.to_string()))
+    }
+
+    fn duplicate_form_record(&self, id: i64) -> DomainResult<Option<i64>> {
+        Database::duplicate_form_record(self, id).map_err(|e| DomainError::Storage(e.to_string()))
+    }
+
+    fn list_form_placements(
+        &self,
+    ) -> DomainResult<std::collections::HashMap<i64, Vec<FormPlacement>>> {
+        Database::list_form_placements(self).map_err(|e| DomainError::Storage(e.to_string()))
+    }
+
+    fn attach_form_to_post(
+        &self,
+        form_id: i64,
+        post_id: i64,
+        position: &str,
+        heading: Option<&str>,
+    ) -> DomainResult<FormPlacement> {
+        Database::attach_form_to_post(self, form_id, post_id, position, heading).map_err(
+            |e| match e {
+                rusqlite::Error::QueryReturnedNoRows => DomainError::NotFound(format!(
+                    "Form #{form_id} or target post #{post_id} not found (or in trash)"
+                )),
+                other => DomainError::Storage(other.to_string()),
+            },
+        )
+    }
+
     fn list_form_entries_filtered(
         &self,
         form_id: Option<i64>,
@@ -802,5 +833,67 @@ impl crate::ports::output::OptionRepository for Database {
     fn run_benchmark_json(&self, iterations: usize) -> DomainResult<serde_json::Value> {
         let report = Database::run_benchmark_suite(self, iterations);
         serde_json::to_value(report).map_err(|e| DomainError::Internal(e.to_string()))
+    }
+
+    fn get_email_status_json(
+        &self,
+        logs_limit: i64,
+        queue_limit: i64,
+    ) -> DomainResult<serde_json::Value> {
+        let status = crate::email::get_email_status(self);
+        let logs = if logs_limit > 0 {
+            self.list_email_logs_full(logs_limit.clamp(1, 200))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let queue = if queue_limit > 0 {
+            self.list_email_queue(queue_limit.clamp(1, 100))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        Ok(serde_json::json!({
+            "status": status,
+            "recent_logs": logs,
+            "queue": queue,
+        }))
+    }
+
+    fn update_email_settings_json(
+        &self,
+        payload: &serde_json::Value,
+    ) -> DomainResult<serde_json::Value> {
+        let req: crate::email::UpdateEmailSettingsRequest = serde_json::from_value(payload.clone())
+            .map_err(|e| DomainError::Validation(format!("Invalid email settings payload: {e}")))?;
+        let updated = crate::email::save_site_email_settings(self, &req)
+            .map_err(|e| DomainError::Validation(e.to_string()))?;
+        serde_json::to_value(updated).map_err(|e| DomainError::Internal(e.to_string()))
+    }
+
+    fn send_test_email_json(
+        &self,
+        to: Option<&str>,
+        subject: Option<&str>,
+    ) -> DomainResult<serde_json::Value> {
+        let db = self.clone();
+        let to_owned = to.map(ToString::to_string);
+        let subj_owned = subject.map(ToString::to_string);
+        let handle = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| DomainError::Internal(format!("Tokio runtime init failed: {e}")))?;
+            rt.block_on(crate::email::send_test_email_sync(
+                &db,
+                to_owned.as_deref(),
+                subj_owned.as_deref(),
+            ))
+            .map_err(|e| DomainError::Validation(e.to_string()))
+        });
+        let outcome = handle
+            .join()
+            .map_err(|_| DomainError::Internal("Test email worker thread panicked".to_string()))??;
+        serde_json::to_value(outcome).map_err(|e| DomainError::Internal(e.to_string()))
     }
 }

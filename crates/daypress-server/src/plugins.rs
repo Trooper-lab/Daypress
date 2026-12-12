@@ -591,9 +591,11 @@ fn expand_shortcodes_in_content_with_counter(
     // 1. Expand [daypress_form id="X"] (or a bare [daypress_form] -> the first form)
     if forms_active && out.contains("[daypress_form") {
         static FORM_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let re = FORM_RE.get_or_init(|| {
-            regex::Regex::new(r#"\[daypress_form(?:\s+id=["']?(\d+)["']?)?[^\]]*\]"#).unwrap()
-        });
+        static FORM_ID_ATTR_RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        let re = FORM_RE
+            .get_or_init(|| regex::Regex::new(r#"\[daypress_form(?:\s+([^\]]*))?\]"#).unwrap());
+        let id_re = FORM_ID_ATTR_RE
+            .get_or_init(|| regex::Regex::new(r#"\bid\s*=\s*["']?(\d+)["']?"#).unwrap());
         let default_form_id = db
             .list_forms()
             .ok()
@@ -603,7 +605,10 @@ fn expand_shortcodes_in_content_with_counter(
             .replace_all(&out, |caps: &regex::Captures| {
                 let form_id: i64 = caps
                     .get(1)
+                    .and_then(|attrs| id_re.captures(attrs.as_str()))
+                    .and_then(|c| c.get(1))
                     .and_then(|m| m.as_str().parse().ok())
+                    .filter(|&id| id > 0)
                     .unwrap_or(default_form_id);
                 let inst = *next_instance;
                 *next_instance += 1;

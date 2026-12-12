@@ -65,6 +65,7 @@ pub struct ResetEmail {
 /// Callers answer `Accepted(Some(_))` and `Accepted(None)` with the same response, so it
 /// never reveals whether an account exists.
 #[derive(Debug, Clone)]
+#[allow(clippy::large_enum_variant)]
 pub enum ResetRequestOutcome {
     /// Too many requests from this client for this name; nothing was created or sent.
     Throttled { retry_after_secs: i64 },
@@ -112,14 +113,25 @@ pub fn request_password_reset(
     })))
 }
 
-/// Sends a reset email. The outcome lands in the email log (`not_sent` without SMTP); it is
-/// never shown to the visitor.
+/// Sends a reset email through the persistent email queue. The outcome lands in the metadata-only
+/// email log (`not_sent` without any transport); it is never shown to the visitor.
 pub async fn deliver_reset_email(db: &Database, email: &ResetEmail) {
-    if let Err(err) = crate::email::send_transactional_email(db, &email.message).await {
-        tracing::warn!(
-            user_id = email.user_id,
-            "password reset email not delivered: {err}"
-        );
+    match crate::email::enqueue_and_dispatch_email(db, &email.message).await {
+        Ok(outcome) if outcome.success || outcome.status == "retrying" => {}
+        Ok(outcome) => {
+            tracing::warn!(
+                user_id = email.user_id,
+                status = %outcome.status,
+                error = ?outcome.error,
+                "password reset email not delivered"
+            );
+        }
+        Err(err) => {
+            tracing::warn!(
+                user_id = email.user_id,
+                "password reset email not delivered: {err}"
+            );
+        }
     }
 }
 
@@ -167,11 +179,14 @@ fn reset_email_message(db: &Database, account: &PasswordResetAccount, token: &st
          If you did not ask for this, ignore this email. Your password stays the same.\n"
     );
     let body_html = format!(
-        "<p>Someone asked to reset the password of this account on {site}.</p>\
-         <p>Username: <strong>{login}</strong></p>\
-         <p>To choose a new password, open this link within {minutes} minutes. It works once:<br>\
-         <a href=\"{link}\">{link}</a></p>\
-         <p>If you did not ask for this, ignore this email. Your password stays the same.</p>",
+        r#"<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:28px;background:#fbf8f2;border:1px solid #d6cfc2;color:#16171a;">
+            <div style="font-family:monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#a8401b;margin-bottom:8px;">Password Reset</div>
+            <h2 style="margin:0 0 12px;font-size:21px;font-weight:500;">Reset your password on {site}</h2>
+            <p style="font-size:14px;line-height:1.6;color:#5a5852;">Someone asked to reset the password for account <strong>{login}</strong> on <strong>{site}</strong>.</p>
+            <p style="margin:22px 0;"><a href="{link}" style="display:inline-block;background:#a8401b;color:#ffffff;font-weight:600;text-decoration:none;padding:11px 20px;">Choose a New Password &rarr;</a></p>
+            <p style="font-size:12.5px;color:#5a5852;">This link works once and expires in {minutes} minutes:<br/><a href="{link}" style="color:#2a3bd0;word-break:break-all;">{link}</a></p>
+            <p style="font-size:12px;color:#5a5852;">If you did not ask for this, ignore this email. Your password stays the same.</p>
+        </div>"#,
         site = escape_html(&site),
         login = escape_html(login),
         link = escape_html(&link),
@@ -181,6 +196,8 @@ fn reset_email_message(db: &Database, account: &PasswordResetAccount, token: &st
         subject: format!("[{site}] Password reset"),
         body_html,
         body_text,
+        category: Some("password_reset".to_string()),
+        ..Default::default()
     }
 }
 

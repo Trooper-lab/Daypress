@@ -9,12 +9,18 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// Canonical secret keys managed in Daypress Pro / Agency Desk.
+/// Canonical secret keys managed in Daypress Core & Daypress Pro / Agency Desk.
 pub const CANONICAL_SECRET_KEYS: &[&str] = &[
     "ghl_location_id",
     "ghl_api_token",
     "ghl_webhook_signing_secret",
     "captcha_secret_key",
+    "email_postmark_token",
+    "email_resend_api_key",
+    "email_ses_access_key_id",
+    "email_ses_secret_access_key",
+    "email_ses_smtp_password",
+    "email_smtp_password",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

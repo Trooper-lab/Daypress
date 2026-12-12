@@ -1,12 +1,9 @@
 use super::layout::render_admin_shell;
-use crate::adapters::database::crm_sync::{CrmSyncJob, CrmSyncQueueSummary, FormEntryCrmInfo};
-use crate::adapters::database::secrets_repo::SecretMetadata;
 use crate::models::{
-    BackupSnapshotItem, DaypressForm, DaypressSettingsResponse, FormEntryItem, FormFieldSchema,
-    FormSettings, GlobalSeoSettings, InstalledPluginRecord, NotFoundLogEntry, RedirectRule,
+    BackupSnapshotItem, DaypressSettingsResponse, GlobalSeoSettings, InstalledPluginRecord,
+    NotFoundLogEntry, RedirectRule,
 };
 use crate::templates::utils::escape_html;
-use std::collections::HashMap;
 
 // 1. Installed Plugins (/d-admin/plugins)
 pub fn render_plugins_view(
@@ -287,7 +284,7 @@ pub fn render_plugins_view(
                         body: JSON.stringify({{ plugin, active: activate }})
                     }});
                     if (res.ok) {{
-                        showToast('✓ ' + plugin + (activate ? ' activated!' : ' deactivated!'));
+                        showToast('âœ“ ' + plugin + (activate ? ' activated!' : ' deactivated!'));
                         setTimeout(() => window.location.reload(), 450);
                     }} else {{
                         showToast('Failed to update plugin state', true);
@@ -321,7 +318,7 @@ pub fn render_plugins_view(
                         }});
                     }} catch (e) {{}}
                 }}
-                showToast('✓ Bulk update completed');
+                showToast('âœ“ Bulk update completed');
                 setTimeout(() => window.location.reload(), 500);
             }}
 
@@ -335,7 +332,7 @@ pub fn render_plugins_view(
                         body: JSON.stringify({{ action: 'uninstall', slug }})
                     }});
                     if (res.ok) {{
-                        showToast('✓ Uninstalled ' + slug);
+                        showToast('âœ“ Uninstalled ' + slug);
                         const row = document.getElementById('plugin-row-' + slug);
                         if (row) row.remove();
                     }} else {{
@@ -371,7 +368,7 @@ pub fn render_plugin_install_view(settings: &DaypressSettingsResponse) -> String
                 <p class="page-subtitle">Install curated extensions, upload manifest bundles, or develop custom plugins using declarative hooks and schemas</p>
             </div>
             <div style="display: flex; gap: 10px;">
-                <a href="/d-admin/api/plugin-sdk-template" class="btn btn-secondary">⬇ Download Starter SDK (.json)</a>
+                <a href="/d-admin/api/plugin-sdk-template" class="btn btn-secondary">â¬‡ Download Starter SDK (.json)</a>
                 <button type="button" class="btn btn-primary" onclick="document.getElementById('pluginManifestFile').click()">Upload Manifest (.json)</button>
                 <input type="file" id="pluginManifestFile" accept=".json,application/json" style="display: none;" onchange="handleManifestFileUpload(this)">
             </div>
@@ -466,7 +463,7 @@ pub fn render_plugin_install_view(settings: &DaypressSettingsResponse) -> String
                         {{ "key": "bg_color", "label": "Background Color", "field_type": "color", "default_value": "#1e293b", "description": "Hex color code.", "options": [] }},
                         {{ "key": "text_color", "label": "Text Color", "field_type": "color", "default_value": "#f8fafc", "description": "Hex text color.", "options": [] }},
                         {{ "key": "cta_link", "label": "Call-to-Action Link URL", "field_type": "text", "default_value": "/contact/", "description": "Optional link URL for the banner button.", "options": [] }},
-                        {{ "key": "cta_label", "label": "Button Label", "field_type": "text", "default_value": "Learn More →", "description": "Button text.", "options": [] }}
+                        {{ "key": "cta_label", "label": "Button Label", "field_type": "text", "default_value": "Learn More â†’", "description": "Button text.", "options": [] }}
                     ],
                     "hooks": {{
                         "head_html": "<style>#dp-promo-bar {{ position: relative; z-index: 9998; padding: 10px 16px; text-align: center; font-size: 13px; font-weight: 500; display: flex; align-items: center; justify-content: center; gap: 12px; }} #dp-promo-bar a {{ text-decoration: underline; font-weight: 600; color: inherit; }}</style>",
@@ -484,7 +481,7 @@ pub fn render_plugin_install_view(settings: &DaypressSettingsResponse) -> String
                     "settings_url": "/d-admin/plugin-settings?plugin=back-to-top-button",
                     "is_builtin": false,
                     "settings_schema": [
-                        {{ "key": "button_label", "label": "Button Label", "field_type": "text", "default_value": "↑ Top", "description": "Button text.", "options": [] }},
+                        {{ "key": "button_label", "label": "Button Label", "field_type": "text", "default_value": "â†‘ Top", "description": "Button text.", "options": [] }},
                         {{ "key": "accent_color", "label": "Accent Color", "field_type": "color", "default_value": "#2563eb", "description": "Floating button background color.", "options": [] }}
                     ],
                     "hooks": {{
@@ -521,7 +518,7 @@ pub fn render_plugin_install_view(settings: &DaypressSettingsResponse) -> String
                     }});
                     const data = await res.json();
                     if (res.ok && data.success) {{
-                        showToast('✓ ' + manifest.name + ' installed & activated!');
+                        showToast('âœ“ ' + manifest.name + ' installed & activated!');
                         setTimeout(() => {{
                             window.location.href = '/d-admin/plugin-settings?plugin=' + encodeURIComponent(manifest.slug);
                         }}, 600);
@@ -565,7 +562,7 @@ pub fn render_plugin_install_view(settings: &DaypressSettingsResponse) -> String
                     }});
                     const data = await res.json();
                     if (res.ok && data.success) {{
-                        showToast('✓ Plugin "' + manifest.name + '" installed & activated!');
+                        showToast('âœ“ Plugin "' + manifest.name + '" installed & activated!');
                         setTimeout(() => {{
                             window.location.href = '/d-admin/plugin-settings?plugin=' + encodeURIComponent(manifest.slug);
                         }}, 600);
@@ -601,7 +598,7 @@ pub fn render_plugin_editor_view(settings: &DaypressSettingsResponse) -> String 
             <div class="day-card" style="padding: 20px;">
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
                     <span id="activePluginFileName" style="font-family: var(--font-mono); font-size: 13px; font-weight: 600; color: var(--ink);">daypress-optimizer.rs (Active Plugin)</span>
-                    <span style="font-size: 12px; color: var(--moss); font-weight: 600;">✓ Safe Sandbox</span>
+                    <span style="font-size: 12px; color: var(--moss); font-weight: 600;">âœ“ Safe Sandbox</span>
                 </div>
                 <textarea id="pluginFileContent" class="day-html-textarea" style="min-height: 500px;">// Daypress WAL Optimizer Plugin
 // Version: 1.0.0
@@ -666,7 +663,7 @@ impl WalOptimizer {
                         body: JSON.stringify({ file: currentPluginFile, content })
                     });
                     if (res.ok) {
-                        showToast('✓ Plugin module validated and saved in SQLite!');
+                        showToast('âœ“ Plugin module validated and saved in SQLite!');
                     } else {
                         showToast('Failed to save plugin file', true);
                     }
@@ -827,7 +824,7 @@ pub fn render_plugin_settings_view(
                         body: JSON.stringify({{ plugin, active: activate }})
                     }});
                     if (res.ok) {{
-                        showToast('✓ ' + plugin + (activate ? ' activated!' : ' deactivated!'));
+                        showToast('âœ“ ' + plugin + (activate ? ' activated!' : ' deactivated!'));
                         setTimeout(() => window.location.reload(), 350);
                     }} else {{
                         showToast('Failed to update module state', true);
@@ -856,7 +853,7 @@ pub fn render_plugin_settings_view(
                         body: JSON.stringify({{ slug, config }})
                     }});
                     if (res.ok) {{
-                        showToast('✓ Settings persisted to SQLite!');
+                        showToast('âœ“ Settings persisted to SQLite!');
                     }} else {{
                         showToast('Failed to save plugin settings', true);
                     }}
@@ -992,8 +989,8 @@ pub fn render_seo_view(
                 <p class="page-subtitle">Global Schema.org JSON-LD, OpenGraph, XML Sitemaps, 301/302 Redirect Manager, and 404 Telemetry</p>
             </div>
             <div style="display:flex;gap:10px;">
-                <a href="/sitemap.xml" target="_blank" class="btn btn-secondary">XML Sitemap ↗</a>
-                <a href="/robots.txt" target="_blank" class="btn btn-secondary">robots.txt ↗</a>
+                <a href="/sitemap.xml" target="_blank" class="btn btn-secondary">XML Sitemap â†—</a>
+                <a href="/robots.txt" target="_blank" class="btn btn-secondary">robots.txt â†—</a>
                 <button type="button" class="btn btn-primary" onclick="saveGlobalSeo()">Save Global SEO</button>
             </div>
         </div>
@@ -1135,7 +1132,7 @@ pub fn render_seo_view(
         <script>
             async function saveGlobalSeo() {{
                 const payload = {{
-                    title_separator: document.getElementById('seo_sep').value || '–',
+                    title_separator: document.getElementById('seo_sep').value || 'â€“',
                     org_name: document.getElementById('seo_org_name').value.trim(),
                     org_logo_url: document.getElementById('seo_org_logo').value.trim(),
                     default_og_image: document.getElementById('seo_default_og').value.trim(),
@@ -1151,7 +1148,7 @@ pub fn render_seo_view(
                         body: JSON.stringify(payload)
                     }});
                     if (res.ok) {{
-                        showToast('✓ Global SEO settings saved to SQLite!');
+                        showToast('âœ“ Global SEO settings saved to SQLite!');
                     }} else {{
                         showToast('Failed to save SEO settings', true);
                     }}
@@ -1220,7 +1217,7 @@ pub fn render_seo_view(
                     body: JSON.stringify(payload)
                 }});
                 if (res.ok) {{
-                    showToast('✓ Redirect / rewrite rule saved!');
+                    showToast('âœ“ Redirect / rewrite rule saved!');
                     setTimeout(() => location.reload(), 400);
                 }} else {{
                     showToast('Failed to save redirect rule', true);
@@ -1236,7 +1233,7 @@ pub fn render_seo_view(
                 if (res.ok) {{
                     const row = document.getElementById('redir-row-' + id);
                     if (row) row.remove();
-                    showToast('✓ Redirect deleted');
+                    showToast('âœ“ Redirect deleted');
                 }}
             }}
 
@@ -1253,7 +1250,7 @@ pub fn render_seo_view(
                     body: JSON.stringify({{ action: 'clear_404' }})
                 }});
                 if (res.ok) {{
-                    showToast('✓ 404 log cleared');
+                    showToast('âœ“ 404 log cleared');
                     setTimeout(() => location.reload(), 400);
                 }}
             }}
@@ -1274,1321 +1271,6 @@ pub fn render_seo_view(
     render_admin_shell("seo", "SEO & Redirects", &body, settings)
 }
 
-// 6. Daypress FormStudio & Submissions Vault (/d-admin/forms)
-pub fn render_forms_view(
-    settings: &DaypressSettingsResponse,
-    forms: &[(DaypressForm, i64)],
-    entries: &[FormEntryItem],
-    selected_form_id: Option<i64>,
-) -> String {
-    render_forms_view_with_filters(settings, forms, entries, selected_form_id, "all", "")
-}
-
-pub fn render_forms_view_with_filters(
-    settings: &DaypressSettingsResponse,
-    forms: &[(DaypressForm, i64)],
-    entries: &[FormEntryItem],
-    selected_form_id: Option<i64>,
-    status_filter: &str,
-    search_query: &str,
-) -> String {
-    let empty_crm = HashMap::new();
-    let empty_jobs = Vec::new();
-    let empty_summary = CrmSyncQueueSummary::default();
-    let empty_secrets = Vec::new();
-    render_forms_view_with_crm(
-        settings,
-        forms,
-        entries,
-        selected_form_id,
-        status_filter,
-        search_query,
-        &empty_crm,
-        &empty_jobs,
-        &empty_summary,
-        &empty_secrets,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn render_forms_view_with_crm(
-    settings: &DaypressSettingsResponse,
-    forms: &[(DaypressForm, i64)],
-    entries: &[FormEntryItem],
-    selected_form_id: Option<i64>,
-    status_filter: &str,
-    search_query: &str,
-    entry_crm_map: &HashMap<i64, FormEntryCrmInfo>,
-    crm_jobs: &[CrmSyncJob],
-    crm_summary: &CrmSyncQueueSummary,
-    secret_meta: &[SecretMetadata],
-) -> String {
-    let active_form = selected_form_id
-        .and_then(|id| forms.iter().find(|(f, _)| f.id == id).map(|(f, _)| f))
-        .or_else(|| forms.first().map(|(f, _)| f));
-
-    let mut forms_list_html = String::new();
-    for (f, entry_count) in forms {
-        let is_sel = active_form.map(|af| af.id) == Some(f.id);
-        let row_bg = if is_sel {
-            "background:var(--press-wash);"
-        } else {
-            ""
-        };
-        let parsed_fields: Vec<FormFieldSchema> =
-            serde_json::from_str(&f.schema_json).unwrap_or_default();
-        forms_list_html.push_str(&format!(
-            r#"<tr style="{row_bg}">
-                <td>
-                    <strong><a href="/d-admin/forms?form_id={id}" style="color:var(--ink);text-decoration:none;">{title}</a></strong>
-                </td>
-                <td>
-                    <code style="background:var(--paper-sunk);padding:2px 6px;border-radius:4px;font-family:var(--font-mono);font-size:12px;">[daypress_form id="{id}"]</code>
-                </td>
-                <td>{field_count} fields &bull; {entry_count} entries</td>
-                <td style="display:flex;gap:6px;">
-                    <a href="/d-admin/forms?form_id={id}" class="btn btn-secondary" style="padding:3px 8px;font-size:11.5px;">Edit</a>
-                    <button type="button" class="btn btn-danger" style="padding:3px 8px;font-size:11.5px;" onclick="deleteForm({id})">&times;</button>
-                </td>
-            </tr>"#,
-            row_bg = row_bg,
-            id = f.id,
-            title = escape_html(&f.title),
-            field_count = parsed_fields.len(),
-            entry_count = entry_count
-        ));
-    }
-
-    let (edit_id, edit_title, parsed_settings, edit_fields_json) = if let Some(f) = active_form {
-        let parsed_fields: Vec<FormFieldSchema> =
-            serde_json::from_str(&f.schema_json).unwrap_or_default();
-        let ps: FormSettings = serde_json::from_str(&f.settings_json).unwrap_or_default();
-        (
-            f.id,
-            escape_html(&f.title),
-            ps,
-            serde_json::to_string_pretty(&parsed_fields).unwrap_or_else(|_| "[]".to_string()),
-        )
-    } else {
-        (
-            0,
-            "Contact Form".to_string(),
-            FormSettings::default(),
-            "[]".to_string(),
-        )
-    };
-
-    let auto_resp_checked = if parsed_settings.auto_responder_enabled {
-        "checked"
-    } else {
-        ""
-    };
-    let thankyou_guard_checked = if parsed_settings.thankyou_guard_enabled {
-        "checked"
-    } else {
-        ""
-    };
-    let lead_scoring_checked = if parsed_settings.lead_scoring_enabled {
-        "checked"
-    } else {
-        ""
-    };
-    let ghl_enabled_checked = if parsed_settings.ghl_enabled {
-        "checked"
-    } else {
-        ""
-    };
-    let ghl_dry_run_checked = if parsed_settings.ghl_dry_run {
-        "checked"
-    } else {
-        ""
-    };
-    let step_titles_csv = escape_html(&parsed_settings.step_titles.join(", "));
-    let cond_routes_json = serde_json::to_string_pretty(&parsed_settings.conditional_routes)
-        .unwrap_or_else(|_| "[]".to_string());
-    let ghl_static_tags_csv = escape_html(&parsed_settings.ghl_static_tags.join(", "));
-    let ghl_tag_rules_json = serde_json::to_string_pretty(&parsed_settings.ghl_tag_rules)
-        .unwrap_or_else(|_| "[]".to_string());
-    let ghl_standard_field_map_json =
-        serde_json::to_string_pretty(&parsed_settings.ghl_standard_field_map)
-            .unwrap_or_else(|_| "{}".to_string());
-    let ghl_attribution_field_map_json =
-        serde_json::to_string_pretty(&parsed_settings.ghl_attribution_field_map)
-            .unwrap_or_else(|_| "{}".to_string());
-
-    let cap_secret_form_key = format!("captcha_secret_key:form:{}", edit_id);
-    let cap_secret_meta = secret_meta
-        .iter()
-        .find(|m| m.key == cap_secret_form_key && m.configured)
-        .or_else(|| {
-            secret_meta
-                .iter()
-                .find(|m| m.key == "captcha_secret_key" && m.configured)
-        });
-    let cap_secret_configured =
-        cap_secret_meta.is_some() || !parsed_settings.captcha_secret_key.is_empty();
-    let cap_secret_placeholder = if cap_secret_configured {
-        "Configured (leave blank to keep existing)"
-    } else {
-        "Enter Captcha Secret Key"
-    };
-    let cap_secret_badge = if let Some(meta) = cap_secret_meta {
-        let preview = if meta.masked_preview.trim().is_empty() {
-            "encrypted"
-        } else {
-            meta.masked_preview.as_str()
-        };
-        format!(
-            r#"<span class="badge badge-published" style="font-size:10.5px;">Encrypted ({})</span>"#,
-            escape_html(preview)
-        )
-    } else if !parsed_settings.captcha_secret_key.is_empty() {
-        r#"<span class="badge" style="background:var(--ochre);color:#16171a;font-size:10.5px;">Configured (Save to encrypt)</span>"#.to_string()
-    } else {
-        r#"<span class="badge badge-draft" style="font-size:10.5px;">Not configured</span>"#
-            .to_string()
-    };
-
-    let mut latest_job_by_entry: HashMap<i64, &CrmSyncJob> = HashMap::new();
-    for job in crm_jobs {
-        latest_job_by_entry
-            .entry(job.entry_id)
-            .and_modify(|existing| {
-                if job.id > existing.id {
-                    *existing = job;
-                }
-            })
-            .or_insert(job);
-    }
-
-    let mut entries_rows = String::new();
-    for e in entries {
-        let mut pairs = Vec::new();
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&e.data_json) {
-            if let Some(obj) = val.as_object() {
-                for (k, v) in obj {
-                    let val_str = v
-                        .as_str()
-                        .map(|s| s.to_string())
-                        .unwrap_or_else(|| v.to_string());
-                    pairs.push(format!(
-                        "<strong>{}:</strong> {}",
-                        escape_html(k),
-                        escape_html(&val_str)
-                    ));
-                }
-            }
-        }
-        let mut summary_html = if pairs.is_empty() {
-            escape_html(&e.data_json)
-        } else {
-            pairs.join(" &bull; ")
-        };
-
-        if !e.attachments.is_empty() {
-            let mut att_links = Vec::new();
-            for att in &e.attachments {
-                let fn_esc = escape_html(&att.filename);
-                att_links.push(format!(
-                    r#"<a href="/d-admin/forms/attachment/{eid}/{fn_esc}" target="_blank" style="display:inline-flex;align-items:center;gap:4px;background:var(--press-wash);color:var(--press);padding:2px 8px;border-radius:4px;font-size:11.5px;font-weight:600;text-decoration:none;">&#128206; {fn_esc}</a>"#,
-                    eid = e.id,
-                    fn_esc = fn_esc
-                ));
-            }
-            summary_html.push_str(&format!(
-                r#"<div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">{}</div>"#,
-                att_links.join("")
-            ));
-        }
-
-        let star_char = if e.is_starred { "★" } else { "☆" };
-        let star_color = if e.is_starred {
-            "#f59e0b"
-        } else {
-            "var(--ink-muted)"
-        };
-
-        let status_badge = match e.status.as_str() {
-            "unread" => {
-                r#"<span class="badge" style="background:var(--press-wash);color:var(--press);font-size:11px;">Unread</span>"#
-            }
-            "spam" => {
-                r#"<span class="badge" style="background:#fee2e2;color:#b91c1c;font-size:11px;">Spam</span>"#
-            }
-            "trash" => r#"<span class="badge badge-draft" style="font-size:11px;">Trash</span>"#,
-            _ => r#"<span class="badge badge-published" style="font-size:11px;">Read</span>"#,
-        };
-
-        let email_badge = match e.email_status.as_str() {
-            "sent" => {
-                r#"<span class="badge badge-published" style="font-size:11px;">✓ Sent</span>"#
-                    .to_string()
-            }
-            "failed" => format!(
-                r#"<span class="badge" style="background:#fee2e2;color:#b91c1c;font-size:11px;" title="{}">✕ Failed</span>"#,
-                escape_html(e.email_error.as_deref().unwrap_or(""))
-            ),
-            "queued" => r#"<span class="badge badge-draft" style="font-size:11px;">Queued</span>"#
-                .to_string(),
-            _ => r#"<span style="font-size:11.5px;color:var(--ink-muted);">Disabled</span>"#
-                .to_string(),
-        };
-
-        let crm_info = entry_crm_map.get(&e.id);
-        let latest_job = latest_job_by_entry.get(&e.id).copied();
-
-        if let Some(info) = crm_info {
-            let attr_trimmed = info.attribution_json.trim();
-            if !attr_trimmed.is_empty() && attr_trimmed != "{}" {
-                let attr_preview: String = attr_trimmed.chars().take(600).collect();
-                summary_html.push_str(&format!(
-                    r#"<details style="margin-top:6px;"><summary style="cursor:pointer;font-size:11px;color:var(--ink-muted);font-family:var(--font-mono);">Attribution JSON</summary><pre style="margin:4px 0 0 0;padding:6px 8px;background:var(--paper-sunk);font-size:11px;font-family:var(--font-mono);white-space:pre-wrap;word-break:break-word;">{}</pre></details>"#,
-                    escape_html(&attr_preview)
-                ));
-            }
-        }
-        if let Some(job) = latest_job {
-            let payload_preview: String = job.payload_json.chars().take(1200).collect();
-            let dry_label = if job.dry_run { " (Dry-Run)" } else { "" };
-            summary_html.push_str(&format!(
-                r#"<details style="margin-top:4px;"><summary style="cursor:pointer;font-size:11px;color:var(--press);font-family:var(--font-mono);">GHL Job #{jid} Payload{dry_label}</summary><pre style="margin:4px 0 0 0;padding:6px 8px;background:var(--paper-sunk);font-size:11px;font-family:var(--font-mono);white-space:pre-wrap;word-break:break-word;">{payload}</pre></details>"#,
-                jid = job.id,
-                dry_label = dry_label,
-                payload = escape_html(&payload_preview)
-            ));
-        }
-
-        let crm_cell_html = {
-            let mut parts = Vec::new();
-            if let Some(info) = crm_info {
-                if let Some(score) = info.lead_score {
-                    parts.push(format!(
-                        r#"<div><span class="badge" style="background:var(--paper-sunk);color:var(--ink);font-family:var(--font-mono);font-size:10.5px;">Score: {score}/10</span></div>"#
-                    ));
-                }
-                let st_badge = match info.crm_status.as_str() {
-                    "synced" | "succeeded" => {
-                        r#"<span class="badge badge-published" style="font-size:10.5px;">CRM Synced</span>"#
-                    }
-                    "dry_run" => {
-                        r#"<span class="badge" style="background:var(--ochre);color:#16171a;font-size:10.5px;">Dry Run</span>"#
-                    }
-                    "pending" | "queued" | "processing" => {
-                        r#"<span class="badge" style="background:var(--press-wash);color:var(--press);font-size:10.5px;">Pending</span>"#
-                    }
-                    "failed" | "dead_letter" => {
-                        r#"<span class="badge" style="background:#fee2e2;color:#b91c1c;font-size:10.5px;">CRM Failed</span>"#
-                    }
-                    _ => r#"<span style="font-size:11px;color:var(--ink-muted);">—</span>"#,
-                };
-                parts.push(format!(r#"<div style="margin-top:3px;">{st_badge}</div>"#));
-                if let Some(cid) = info.crm_contact_id.as_deref().filter(|s| !s.is_empty()) {
-                    parts.push(format!(
-                        r#"<div style="font-size:10.5px;font-family:var(--font-mono);color:var(--ink-muted);margin-top:2px;">ID: {}</div>"#,
-                        escape_html(cid)
-                    ));
-                }
-                if let Some(err) = info.crm_error.as_deref().filter(|s| !s.is_empty()) {
-                    let err_short: String = err.chars().take(100).collect();
-                    parts.push(format!(
-                        r#"<div style="font-size:10.5px;color:#b91c1c;margin-top:2px;" title="{}">{}</div>"#,
-                        escape_html(err),
-                        escape_html(&err_short)
-                    ));
-                }
-            }
-            if parts.is_empty() {
-                r#"<span style="font-size:11px;color:var(--ink-muted);">None</span>"#.to_string()
-            } else {
-                parts.join("")
-            }
-        };
-
-        let retry_crm_btn = if let Some(job) = latest_job {
-            format!(
-                r#"<button type="button" class="btn btn-secondary" style="padding:3px 8px;font-size:11.5px;" onclick="retryCrmJob({jid})" title="Queue immediate GHL CRM retry">↻ Retry CRM</button>"#,
-                jid = job.id
-            )
-        } else {
-            String::new()
-        };
-
-        entries_rows.push_str(&format!(
-            r#"<tr id="entry-row-{id}">
-                <td style="width:36px;text-align:center;">
-                    <button type="button" onclick="toggleEntryStar({id})" style="background:none;border:none;cursor:pointer;font-size:16px;color:{star_color};" title="Star entry">{star_char}</button>
-                </td>
-                <td style="font-family:var(--font-mono);font-size:12px;">#{id}<div style="font-size:11px;color:var(--ink-muted);">Form #{form_id}</div></td>
-                <td>{status_badge}</td>
-                <td style="font-size:13px;line-height:1.5;">{summary_html}</td>
-                <td>{crm_cell_html}</td>
-                <td>{email_badge}</td>
-                <td style="font-size:12px;color:var(--ink-muted);">{created_at}</td>
-                <td style="display:flex;gap:6px;flex-wrap:wrap;">
-                    <button type="button" class="btn btn-secondary" style="padding:3px 8px;font-size:11.5px;" onclick="retryEntryEmail({id})" title="Re-send Admin &amp; Auto-Responder Email">↻ Retry Email</button>
-                    {retry_crm_btn}
-                    <select onchange="updateEntryStatus({id}, this.value)" class="form-select" style="width:auto;padding:2px 6px;font-size:11.5px;">
-                        <option value="">Move to...</option>
-                        <option value="read">Mark Read</option>
-                        <option value="unread">Mark Unread</option>
-                        <option value="spam">Spam</option>
-                        <option value="trash">Trash</option>
-                    </select>
-                    <button type="button" class="btn btn-danger" style="padding:3px 8px;font-size:11.5px;" onclick="deleteFormEntry({id})">Delete</button>
-                </td>
-            </tr>"#,
-            id = e.id,
-            form_id = e.form_id,
-            star_color = star_color,
-            star_char = star_char,
-            status_badge = status_badge,
-            summary_html = summary_html,
-            crm_cell_html = crm_cell_html,
-            email_badge = email_badge,
-            created_at = escape_html(&e.created_at),
-            retry_crm_btn = retry_crm_btn
-        ));
-    }
-    if entries.is_empty() {
-        entries_rows = r#"<tr><td colspan="8" style="text-align:center;color:var(--ink-muted);padding:24px;">No form submissions found in this view.</td></tr>"#.to_string();
-    }
-
-    let mut crm_queue_rows = String::new();
-    for job in crm_jobs.iter().take(50) {
-        let status_badge = match job.status.as_str() {
-            "succeeded" => {
-                r#"<span class="badge badge-published" style="font-size:10.5px;">succeeded</span>"#
-            }
-            "dry_run" => {
-                r#"<span class="badge" style="background:var(--ochre);color:#16171a;font-size:10.5px;">dry_run</span>"#
-            }
-            "dead_letter" => {
-                r#"<span class="badge" style="background:#fee2e2;color:#b91c1c;font-size:10.5px;">dead_letter</span>"#
-            }
-            "processing" => {
-                r#"<span class="badge" style="background:var(--press-wash);color:var(--press);font-size:10.5px;">processing</span>"#
-            }
-            _ => r#"<span class="badge badge-draft" style="font-size:10.5px;">pending</span>"#,
-        };
-        let payload_preview: String = job.payload_json.chars().take(1200).collect();
-        let err_short: String = job
-            .last_error
-            .as_deref()
-            .unwrap_or("")
-            .chars()
-            .take(120)
-            .collect();
-        crm_queue_rows.push_str(&format!(
-            r#"<tr>
-                <td style="font-family:var(--font-mono);font-size:12px;">#{jid}</td>
-                <td style="font-family:var(--font-mono);font-size:12px;">Entry #{eid} / Form #{fid}</td>
-                <td style="font-family:var(--font-mono);font-size:12px;">{provider} / {action}</td>
-                <td>{status_badge}<div style="font-size:11px;color:var(--ink-muted);font-family:var(--font-mono);">Attempts {attempts}/{max_attempts}</div></td>
-                <td style="font-size:11.5px;">{contact_html}{err_html}<details style="margin-top:4px;"><summary style="cursor:pointer;font-size:11px;color:var(--press);font-family:var(--font-mono);">Payload Preview</summary><pre style="margin:4px 0 0 0;padding:6px 8px;background:var(--paper-sunk);font-size:11px;font-family:var(--font-mono);white-space:pre-wrap;word-break:break-word;">{payload}</pre></details></td>
-                <td><button type="button" class="btn btn-secondary" style="padding:3px 9px;font-size:11.5px;" onclick="retryCrmJob({jid})">↻ Retry</button></td>
-            </tr>"#,
-            jid = job.id,
-            eid = job.entry_id,
-            fid = job.form_id,
-            provider = escape_html(&job.provider),
-            action = escape_html(&job.action),
-            status_badge = status_badge,
-            attempts = job.attempt_count,
-            max_attempts = job.max_attempts,
-            contact_html = job
-                .contact_id
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .map(|c| format!(r#"<div style="font-family:var(--font-mono);">Contact: {}</div>"#, escape_html(c)))
-                .unwrap_or_default(),
-            err_html = if err_short.is_empty() {
-                String::new()
-            } else {
-                format!(r#"<div style="color:#b91c1c;">{}</div>"#, escape_html(&err_short))
-            },
-            payload = escape_html(&payload_preview)
-        ));
-    }
-    if crm_jobs.is_empty() {
-        crm_queue_rows = r#"<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:18px;">No GoHighLevel CRM sync jobs queued yet.</td></tr>"#.to_string();
-    }
-
-    let filter_tab = |st: &str, label: &str| -> String {
-        let active = status_filter == st;
-        let style = if active {
-            "background:var(--ink);color:var(--paper-raised);"
-        } else {
-            ""
-        };
-        let fid_q = selected_form_id
-            .map(|id| format!("form_id={}&", id))
-            .unwrap_or_default();
-        format!(
-            r#"<a href="/d-admin/forms?{fid_q}status={st}" class="btn btn-secondary" style="padding:5px 11px;font-size:12px;text-decoration:none;{style}">{label}</a>"#
-        )
-    };
-    let status_tabs = format!(
-        "{}{}{}{}{}{}",
-        filter_tab("all", "Inbox (Active)"),
-        filter_tab("unread", "Unread"),
-        filter_tab("starred", "★ Starred"),
-        filter_tab("failed_email", "⚠ Failed Email"),
-        filter_tab("spam", "Spam Quarantine"),
-        filter_tab("trash", "Trash"),
-    );
-
-    let body = format!(
-        r##"
-        <div class="page-header">
-            <div>
-                <div style="display:flex;align-items:center;gap:10px;">
-                    <h1 class="page-title">Daypress FormStudio &amp; Submissions Vault</h1>
-                    <span class="badge badge-published">WPForms / Gravity Forms / CF7 Parity</span>
-                </div>
-                <p class="page-subtitle">Visual multi-step form builder, conditional logic, visitor file uploads, anti-spam quarantine, and fail-safe SQLite Submissions Vault</p>
-            </div>
-            <div style="display:flex;gap:10px;">
-                <a href="/d-admin/api/forms/export-csv" class="btn btn-secondary">⬇ Export CSV</a>
-                <a href="/d-admin/api/forms/export-json" class="btn btn-secondary">⬇ Export JSON</a>
-                <button type="button" class="btn btn-primary" onclick="createNewForm()">+ New Form</button>
-            </div>
-        </div>
-
-        <div style="display:grid;grid-template-columns:360px 1fr;gap:24px;margin-bottom:24px;align-items:start;">
-            <!-- Left: Configured Forms List -->
-            <div class="day-card" style="padding:20px;">
-                <h3 style="font-size:15px;font-weight:700;color:var(--ink);margin:0 0 12px 0;">Configured Forms</h3>
-                <div class="day-table-wrapper">
-                    <table class="day-table">
-                        <thead>
-                            <tr>
-                                <th>Form</th>
-                                <th>Shortcode</th>
-                                <th>Stats</th>
-                                <th></th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {forms_list_html}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-
-            <!-- Right: Visual Field & Step Builder + Notifications & Anti-Spam -->
-            <div class="day-card" style="padding:24px;">
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px;">
-                    <div>
-                        <h3 style="font-size:16px;font-weight:700;color:var(--ink);margin:0;">FormStudio Builder <span id="formEditBadge">#{edit_id}</span></h3>
-                        <span style="font-size:12px;color:var(--ink-muted);">Embed anywhere via shortcode <code style="background:var(--press-wash);color:var(--press);padding:2px 6px;border-radius:4px;">[daypress_form id="{edit_id}"]</code> or the Daystudio Form block</span>
-                    </div>
-                    <button type="button" class="btn btn-primary" onclick="saveCurrentForm()">Save Form to SQLite</button>
-                </div>
-                <input type="hidden" id="form_id" value="{edit_id}" />
-
-                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin-bottom:14px;">
-                    <div class="form-group" style="margin:0;">
-                        <label class="form-label">Form Title</label>
-                        <input type="text" id="form_title" class="form-input" value="{edit_title}" />
-                    </div>
-                    <div class="form-group" style="margin:0;">
-                        <label class="form-label">Submit Button Label</label>
-                        <input type="text" id="form_submit_label" class="form-input" value="{edit_submit}" />
-                    </div>
-                    <div class="form-group" style="margin:0;">
-                        <label class="form-label">Multi-Step Titles (comma-separated)</label>
-                        <input type="text" id="form_step_titles" class="form-input" value="{step_titles_csv}" placeholder="Step 1: Contact, Step 2: Project Details" />
-                    </div>
-                </div>
-
-                <!-- Visual Field Palette & Canvas -->
-                <div style="border:1px solid var(--border);border-radius:8px;padding:16px;margin-bottom:16px;background:var(--paper-raised);">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
-                        <strong style="font-size:13.5px;color:var(--ink);">Visual Field &amp; Step Designer</strong>
-                        <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                            <button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" onclick="addVisualField('text')">+ Text</button>
-                            <button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" onclick="addVisualField('email')">+ Email</button>
-                            <button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" onclick="addVisualField('tel')">+ Phone</button>
-                            <button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" onclick="addVisualField('textarea')">+ Textarea</button>
-                            <button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" onclick="addVisualField('select')">+ Select</button>
-                            <button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" onclick="addVisualField('radio')">+ Radio</button>
-                            <button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" onclick="addVisualField('checkbox_group')">+ Checkboxes</button>
-                            <button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" onclick="addVisualField('range')">+ Range</button>
-                            <button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" onclick="addVisualField('dual_range')">+ Dual Range</button>
-                            <button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" onclick="addVisualField('file')">+ File Upload</button>
-                            <button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" onclick="addVisualField('calculated')">+ Calculated</button>
-                            <button type="button" class="btn btn-secondary" style="padding:4px 9px;font-size:11.5px;" onclick="addVisualField('consent')">+ GDPR Consent</button>
-                        </div>
-                    </div>
-                    <div id="visualFieldsList" style="display:flex;flex-direction:column;gap:8px;"></div>
-                </div>
-
-                <!-- Advanced Settings Accordion / Grid -->
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;">
-                    <div style="border:1px solid var(--border);border-radius:8px;padding:14px;">
-                        <h4 style="font-size:13.5px;font-weight:700;margin:0 0 10px 0;">Admin Notification &amp; Confirmation</h4>
-                        <div class="form-group">
-                            <label class="form-label">Admin Recipient Email(s)</label>
-                            <input type="text" id="form_recipient_email" class="form-input" value="{edit_email}" placeholder="sales@example.com, support@example.com" />
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Email Subject Template (Supports <code>{{{{field}}}}</code>, <code>{{{{form_title}}}}</code>)</label>
-                            <input type="text" id="form_email_subject" class="form-input" value="{email_subj}" />
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Success Message</label>
-                            <input type="text" id="form_success_msg" class="form-input" value="{edit_success}" />
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Optional Redirect URL after Submit</label>
-                            <input type="text" id="form_redirect_url" class="form-input" value="{redirect_url}" placeholder="/thank-you/" />
-                        </div>
-                        <div class="form-group" style="margin:0;">
-                            <label class="form-label">Outbound Webhook URL (JSON POST)</label>
-                            <input type="text" id="form_webhook_url" class="form-input" value="{webhook_url}" placeholder="https://hooks.zapier.com/..." />
-                        </div>
-                    </div>
-
-                    <div style="border:1px solid var(--border);border-radius:8px;padding:14px;">
-                        <h4 style="font-size:13.5px;font-weight:700;margin:0 0 10px 0;">User Auto-Responder &amp; Anti-Spam</h4>
-                        <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:600;margin-bottom:10px;cursor:pointer;">
-                            <input type="checkbox" id="form_auto_resp_enabled" {auto_resp_checked} />
-                            <span>Send Confirmation Email to Visitor</span>
-                        </label>
-                        <div style="display:grid;grid-template-columns:130px 1fr;gap:8px;">
-                            <div class="form-group">
-                                <label class="form-label">Email Field Key</label>
-                                <input type="text" id="form_auto_resp_field" class="form-input" value="{auto_resp_field}" placeholder="email" />
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Auto-Responder Subject</label>
-                                <input type="text" id="form_auto_resp_subj" class="form-input" value="{auto_resp_subj}" />
-                            </div>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Auto-Responder Body</label>
-                            <textarea id="form_auto_resp_body" rows="2" class="form-textarea" style="font-size:12px;">{auto_resp_body}</textarea>
-                        </div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
-                            <div class="form-group" style="margin:0;">
-                                <label class="form-label">Min Submit (sec)</label>
-                                <input type="number" id="form_min_sec" class="form-input" value="{min_sec}" min="0" max="60" />
-                            </div>
-                            <div class="form-group" style="margin:0;">
-                                <label class="form-label">Rate Limit / min</label>
-                                <input type="number" id="form_rate_limit" class="form-input" value="{rate_limit}" min="1" max="500" />
-                            </div>
-                            <div class="form-group" style="margin:0;">
-                                <label class="form-label">Captcha</label>
-                                <select id="form_captcha_provider" class="form-select">
-                                    <option value="none" {cap_none}>None (Honeypot+Trap)</option>
-                                    <option value="turnstile" {cap_turnstile}>Cloudflare Turnstile</option>
-                                    <option value="hcaptcha" {cap_hcaptcha}>hCaptcha</option>
-                                </select>
-                            </div>
-                        </div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;">
-                            <div>
-                                <label class="form-label" style="font-size:11px;">Captcha Site Key</label>
-                                <input type="text" id="form_captcha_site" class="form-input" value="{cap_site}" placeholder="Captcha Site Key" style="font-size:12px;" />
-                            </div>
-                            <div>
-                                <label class="form-label" style="font-size:11px;display:flex;justify-content:space-between;align-items:center;"><span>Captcha Secret Key</span> {cap_secret_badge}</label>
-                                <input type="password" id="form_captcha_secret" class="form-input" value="" placeholder="{cap_secret_placeholder}" autocomplete="new-password" style="font-size:12px;" />
-                                <label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--ink-muted);margin-top:4px;cursor:pointer;">
-                                    <input type="checkbox" id="form_clear_captcha_secret" /> Clear stored captcha secret
-                                </label>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Funnel, Lead Scoring, Conversion Events & GoHighLevel CRM Sync -->
-                <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;">
-                    <div style="border:1px solid var(--border);border-radius:8px;padding:14px;">
-                        <h4 style="font-size:13.5px;font-weight:700;margin:0 0 10px 0;">Funnel Redirect, Lead Scoring &amp; Conversion Events</h4>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                            <div class="form-group">
-                                <label class="form-label">Redirect Mode</label>
-                                <select id="form_redirect_mode" class="form-select">
-                                    <option value="ajax" {redir_ajax}>ajax (Inline / JS Redirect)</option>
-                                    <option value="redirect" {redir_redirect}>redirect (Hard Redirect / Thank-You Token)</option>
-                                </select>
-                            </div>
-                            <div class="form-group" style="display:flex;align-items:flex-end;padding-bottom:6px;">
-                                <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;cursor:pointer;">
-                                    <input type="checkbox" id="form_thankyou_guard" {thankyou_guard_checked} />
-                                    <span>Enable Thank-You Page Guard</span>
-                                </label>
-                            </div>
-                        </div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                            <div class="form-group" style="display:flex;align-items:flex-end;padding-bottom:6px;">
-                                <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;cursor:pointer;">
-                                    <input type="checkbox" id="form_lead_scoring_enabled" {lead_scoring_checked} />
-                                    <span>Enable Lead Scoring</span>
-                                </label>
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Lead Score Formula</label>
-                                <input type="text" id="form_lead_score_formula" class="form-input" value="{lead_score_formula}" placeholder="sum_clamped_1_10" style="font-family:var(--font-mono);font-size:12px;" />
-                            </div>
-                        </div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                            <div class="form-group">
-                                <label class="form-label">DataLayer Event Name</label>
-                                <input type="text" id="form_conversion_event_name" class="form-input" value="{conversion_event_name}" placeholder="generate_lead" style="font-family:var(--font-mono);font-size:12px;" />
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Google Ads <code>gtag send_to</code></label>
-                                <input type="text" id="form_gtag_send_to" class="form-input" value="{gtag_send_to}" placeholder="AW-123456789/AbCdEf" style="font-family:var(--font-mono);font-size:12px;" />
-                            </div>
-                        </div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                            <div class="form-group" style="margin:0;">
-                                <label class="form-label">Meta Pixel Event (<code>fbq</code>)</label>
-                                <input type="text" id="form_fbq_event_name" class="form-input" value="{fbq_event_name}" placeholder="Lead" style="font-family:var(--font-mono);font-size:12px;" />
-                            </div>
-                            <div class="form-group" style="margin:0;">
-                                <label class="form-label">AdFlow Lead Label</label>
-                                <input type="text" id="form_adflow_lead_label" class="form-input" value="{adflow_lead_label}" placeholder="consultation_quote" style="font-family:var(--font-mono);font-size:12px;" />
-                            </div>
-                        </div>
-                    </div>
-
-                    <div style="border:1px solid var(--border);border-radius:8px;padding:14px;">
-                        <h4 style="font-size:13.5px;font-weight:700;margin:0 0 10px 0;">GoHighLevel (LeadConnector v2) CRM Integration</h4>
-                        <div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:10px;">
-                            <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer;">
-                                <input type="checkbox" id="form_ghl_enabled" {ghl_enabled_checked} />
-                                <span>Sync Leads to GHL</span>
-                            </label>
-                            <label style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;cursor:pointer;">
-                                <input type="checkbox" id="form_ghl_dry_run" {ghl_dry_run_checked} />
-                                <span>Dry-Run Mode (Queue Payload Only)</span>
-                            </label>
-                        </div>
-                        <div style="display:grid;grid-template-columns:130px 1fr;gap:8px;">
-                            <div class="form-group">
-                                <label class="form-label">API Version</label>
-                                <input type="text" id="form_ghl_api_version" class="form-input" value="{ghl_api_version}" placeholder="2021-07-28" style="font-family:var(--font-mono);font-size:12px;" />
-                            </div>
-                            <div class="form-group">
-                                <label class="form-label">Static Tags (CSV)</label>
-                                <input type="text" id="form_ghl_static_tags" class="form-input" value="{ghl_static_tags_csv}" placeholder="website-lead, daypress-form" style="font-size:12px;" />
-                            </div>
-                        </div>
-                        <div class="form-group">
-                            <label class="form-label">Note Template (Supports <code>{{{{field}}}}</code>, <code>{{{{lead_score}}}}</code>)</label>
-                            <textarea id="form_ghl_note_template" rows="2" class="form-textarea" style="font-size:12px;">{ghl_note_template}</textarea>
-                        </div>
-                        <details>
-                            <summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--ink-muted);">GHL Field Maps &amp; Tag Rules JSON</summary>
-                            <div style="display:grid;grid-template-columns:1fr;gap:8px;margin-top:8px;">
-                                <div>
-                                    <label class="form-label" style="font-size:11px;">Standard Field Map JSON (e.g. <code>{{"email":"email","firstName":"first_name"}}</code>)</label>
-                                    <textarea id="form_ghl_standard_map" rows="2" class="form-textarea" style="font-family:var(--font-mono);font-size:11.5px;">{ghl_standard_field_map_json}</textarea>
-                                </div>
-                                <div>
-                                    <label class="form-label" style="font-size:11px;">Attribution Field Map JSON (e.g. <code>{{"utm_source":"custom_field_id"}}</code>)</label>
-                                    <textarea id="form_ghl_attribution_map" rows="2" class="form-textarea" style="font-family:var(--font-mono);font-size:11.5px;">{ghl_attribution_field_map_json}</textarea>
-                                </div>
-                                <div>
-                                    <label class="form-label" style="font-size:11px;">Tag Rules JSON (<code>[{{"field","operator","value","tag"}}]</code>)</label>
-                                    <textarea id="form_ghl_tag_rules" rows="2" class="form-textarea" style="font-family:var(--font-mono);font-size:11.5px;">{ghl_tag_rules_json}</textarea>
-                                </div>
-                            </div>
-                        </details>
-                    </div>
-                </div>
-
-                <details style="margin-bottom:14px;">
-                    <summary style="cursor:pointer;font-size:12.5px;font-weight:600;color:var(--ink-muted);">Raw Schema JSON &amp; Conditional Email Routing Rules</summary>
-                    <div style="display:grid;grid-template-columns:1.3fr 1fr;gap:12px;margin-top:10px;">
-                        <div>
-                            <label class="form-label">Fields Schema JSON</label>
-                            <textarea id="form_fields_json" rows="7" class="form-textarea" style="font-family:var(--font-mono);font-size:12px;" oninput="syncVisualFromTextarea()">{edit_fields_json}</textarea>
-                        </div>
-                        <div>
-                            <label class="form-label">Conditional Email Routes JSON (<code>[{{"field","operator","value","recipient_email"}}]</code>)</label>
-                            <textarea id="form_cond_routes_json" rows="7" class="form-textarea" style="font-family:var(--font-mono);font-size:12px;">{cond_routes_json}</textarea>
-                        </div>
-                    </div>
-                </details>
-
-                <div style="display:flex;justify-content:flex-end;gap:10px;">
-                    <button type="button" class="btn btn-primary" onclick="saveCurrentForm()">Save Form to SQLite</button>
-                </div>
-            </div>
-        </div>
-
-        <!-- Submissions Vault Inbox -->
-        <div class="day-card" style="padding:24px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:12px;">
-                <div>
-                    <h3 style="font-size:16px;font-weight:700;color:var(--ink);margin:0;">Fail-Safe SQLite Submissions Vault ({entry_count})</h3>
-                    <p style="font-size:12.5px;color:var(--ink-muted);margin:2px 0 0 0;">Every submission is committed to SQLite before SMTP dispatch so zero leads are ever lost.</p>
-                </div>
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                    {status_tabs}
-                    <form method="GET" action="/d-admin/forms" style="display:flex;gap:6px;">
-                        <input type="hidden" name="status" value="{status_filter}" />
-                        <input type="text" name="s" value="{search_query}" placeholder="Search entries..." class="form-input" style="width:180px;padding:5px 10px;font-size:12.5px;" />
-                        <button type="submit" class="btn btn-secondary" style="padding:5px 10px;font-size:12px;">Search</button>
-                    </form>
-                </div>
-            </div>
-            <div class="day-table-wrapper">
-                <table class="day-table">
-                    <thead>
-                        <tr>
-                            <th style="width:36px;">★</th>
-                            <th style="width:90px;">Entry</th>
-                            <th style="width:85px;">Status</th>
-                            <th>Submitted Payload, Attribution &amp; Attachments</th>
-                            <th style="width:135px;">Score &amp; CRM</th>
-                            <th style="width:95px;">Email</th>
-                            <th style="width:155px;">Timestamp</th>
-                            <th style="width:245px;">Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {entries_rows}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <!-- GoHighLevel CRM Sync Queue -->
-        <div class="day-card" style="padding:24px;margin-top:24px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:12px;">
-                <div>
-                    <h3 style="font-size:16px;font-weight:700;color:var(--ink);margin:0;">GoHighLevel CRM Sync Queue</h3>
-                    <p style="font-size:12.5px;color:var(--ink-muted);margin:2px 0 0 0;">Background-retried LeadConnector v2 contact sync jobs, dry-run payload previews, and dead-letter recovery.</p>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;font-family:var(--font-mono);font-size:11.5px;">
-                    <span class="badge badge-draft">Pending: {crm_pending}</span>
-                    <span class="badge" style="background:var(--press-wash);color:var(--press);">Processing: {crm_processing}</span>
-                    <span class="badge badge-published">Succeeded: {crm_succeeded}</span>
-                    <span class="badge" style="background:var(--ochre);color:#16171a;">Dry-Run: {crm_dry_run}</span>
-                    <span class="badge" style="background:#fee2e2;color:#b91c1c;">Dead Letter: {crm_dead_letter}</span>
-                </div>
-            </div>
-            <div class="day-table-wrapper">
-                <table class="day-table">
-                    <thead>
-                        <tr>
-                            <th style="width:75px;">Job</th>
-                            <th style="width:140px;">Submission</th>
-                            <th style="width:130px;">Provider / Action</th>
-                            <th style="width:125px;">Status</th>
-                            <th>Contact / Error / Payload</th>
-                            <th style="width:95px;">Retry</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {crm_queue_rows}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <script>
-            let visualFieldsState = [];
-
-            function initVisualBuilder() {{
-                try {{
-                    visualFieldsState = JSON.parse(document.getElementById('form_fields_json').value || '[]');
-                }} catch (_) {{
-                    visualFieldsState = [];
-                }}
-                renderVisualFields();
-            }}
-
-            function syncVisualFromTextarea() {{
-                try {{
-                    visualFieldsState = JSON.parse(document.getElementById('form_fields_json').value || '[]');
-                    renderVisualFields();
-                }} catch (_) {{}}
-            }}
-
-            function syncTextareaFromVisual() {{
-                document.getElementById('form_fields_json').value = JSON.stringify(visualFieldsState, null, 2);
-            }}
-
-            function renderVisualFields() {{
-                const container = document.getElementById('visualFieldsList');
-                if (!container) return;
-                if (!visualFieldsState.length) {{
-                    container.innerHTML = '<div style="padding:14px;text-align:center;color:var(--ink-muted);font-size:12.5px;">No fields yet. Click a field type above to add one.</div>';
-                    return;
-                }}
-                container.innerHTML = visualFieldsState.map((f, idx) => {{
-                    const optsVal = Array.isArray(f.options) ? f.options.join(', ') : '';
-                    const showOpts = ['select', 'radio', 'checkbox_group'].includes(f.field_type);
-                    const showRange = ['range', 'dual_range', 'number'].includes(f.field_type);
-                    const showDualRange = f.field_type === 'dual_range';
-                    const showCalc = f.field_type === 'calculated';
-                    const showFile = f.field_type === 'file';
-                    const condField = (f.condition && f.condition.field) || '';
-                    const condVal = (f.condition && f.condition.value) || '';
-                    const scoresStr = f.option_scores && typeof f.option_scores === 'object' ? JSON.stringify(f.option_scores) : '{{}}';
-                    const minVal = f.min !== undefined && f.min !== null ? f.min : '';
-                    const maxVal = f.max !== undefined && f.max !== null ? f.max : '';
-                    const stepVal = f.step_increment !== undefined && f.step_increment !== null ? f.step_increment : '';
-                    return `<div style="display:grid;grid-template-columns:130px 1fr 125px 95px 75px auto;gap:8px;align-items:center;background:var(--paper-card);border:1px solid var(--border);border-radius:6px;padding:8px 10px;">
-                        <input type="text" class="form-input" style="padding:4px 8px;font-size:12px;font-family:var(--font-mono);" value="${{(f.name || '').replace(/"/g, '&quot;')}}" placeholder="field_name" onchange="updateFieldProp(${{idx}}, 'name', this.value)" title="Field Key (name)" />
-                        <input type="text" class="form-input" style="padding:4px 8px;font-size:12px;" value="${{(f.label || '').replace(/"/g, '&quot;')}}" placeholder="Field Label" onchange="updateFieldProp(${{idx}}, 'label', this.value)" title="Field Label" />
-                        <select class="form-select" style="padding:4px 6px;font-size:12px;" onchange="updateFieldProp(${{idx}}, 'field_type', this.value)">
-                            ${{['text','email','tel','url','number','range','dual_range','textarea','select','radio','checkbox','checkbox_group','date','time','file','hidden','consent','calculated'].map(t => `<option value="${{t}}" ${{f.field_type===t?'selected':''}}>${{t}}</option>`).join('')}}
-                        </select>
-                        <select class="form-select" style="padding:4px 6px;font-size:12px;" onchange="updateFieldProp(${{idx}}, 'width', this.value)" title="Column Width">
-                            <option value="full" ${{(f.width||'full')==='full'?'selected':''}}>Full (1/1)</option>
-                            <option value="half" ${{f.width==='half'?'selected':''}}>Half (1/2)</option>
-                            <option value="third" ${{f.width==='third'?'selected':''}}>Third (1/3)</option>
-                            <option value="two_thirds" ${{f.width==='two_thirds'?'selected':''}}>2/3 Width</option>
-                        </select>
-                        <input type="number" class="form-input" style="padding:4px 6px;font-size:12px;" value="${{f.step || 1}}" min="1" max="10" onchange="updateFieldProp(${{idx}}, 'step', parseInt(this.value)||1)" title="Wizard Step #" />
-                        <div style="display:flex;gap:4px;align-items:center;">
-                            <label style="font-size:11.5px;display:flex;align-items:center;gap:3px;cursor:pointer;" title="Required"><input type="checkbox" ${{f.required?'checked':''}} onchange="updateFieldProp(${{idx}}, 'required', this.checked)" />Req</label>
-                            <button type="button" class="btn btn-secondary" style="padding:2px 6px;font-size:11px;" onclick="moveVisualField(${{idx}}, -1)">↑</button>
-                            <button type="button" class="btn btn-secondary" style="padding:2px 6px;font-size:11px;" onclick="moveVisualField(${{idx}}, 1)">↓</button>
-                            <button type="button" class="btn btn-danger" style="padding:2px 6px;font-size:11px;" onclick="removeVisualField(${{idx}})">&times;</button>
-                        </div>
-                        ${{showOpts ? `<div style="grid-column:1 / -1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><span style="font-size:11.5px;color:var(--ink-muted);">Options (CSV):</span><input type="text" class="form-input" style="padding:3px 8px;font-size:12px;flex:1;min-width:180px;" value="${{optsVal.replace(/"/g, '&quot;')}}" onchange="updateFieldOptions(${{idx}}, this.value)" placeholder="Option A, Option B, Option C" /><label style="font-size:11.5px;display:flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" ${{f.auto_advance?'checked':''}} onchange="updateFieldProp(${{idx}}, 'auto_advance', this.checked)" /> Auto-advance</label></div>` : ''}}
-                        ${{showRange ? `<div style="grid-column:1 / -1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:11.5px;color:var(--ink-muted);">
-                            <span>Min:</span><input type="number" step="any" class="form-input" style="padding:3px 6px;font-size:12px;width:75px;" value="${{minVal}}" onchange="updateFieldNumberProp(${{idx}}, 'min', this.value)" />
-                            <span>Max:</span><input type="number" step="any" class="form-input" style="padding:3px 6px;font-size:12px;width:75px;" value="${{maxVal}}" onchange="updateFieldNumberProp(${{idx}}, 'max', this.value)" />
-                            <span>Step:</span><input type="number" step="any" class="form-input" style="padding:3px 6px;font-size:12px;width:70px;" value="${{stepVal}}" onchange="updateFieldNumberProp(${{idx}}, 'step_increment', this.value)" />
-                            <span>Unit Prefix:</span><input type="text" class="form-input" style="padding:3px 6px;font-size:12px;width:65px;" value="${{(f.unit_prefix||'').replace(/"/g, '&quot;')}}" onchange="updateFieldProp(${{idx}}, 'unit_prefix', this.value)" placeholder="$" />
-                            <span>Unit Suffix:</span><input type="text" class="form-input" style="padding:3px 6px;font-size:12px;width:70px;" value="${{(f.unit_suffix||'').replace(/"/g, '&quot;')}}" onchange="updateFieldProp(${{idx}}, 'unit_suffix', this.value)" placeholder="kW / mo" />
-                            <span>Prefix Addon:</span><input type="text" class="form-input" style="padding:3px 6px;font-size:12px;width:85px;" value="${{(f.prefix_addon||'').replace(/"/g, '&quot;')}}" onchange="updateFieldProp(${{idx}}, 'prefix_addon', this.value)" placeholder="+61" />
-                        </div>` : ''}}
-                        ${{showDualRange ? `<div style="grid-column:1 / -1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:11.5px;color:var(--ink-muted);">
-                            <span>Max Field Name:</span><input type="text" class="form-input" style="padding:3px 6px;font-size:12px;width:130px;font-family:var(--font-mono);" value="${{(f.max_name||'').replace(/"/g, '&quot;')}}" onchange="updateFieldProp(${{idx}}, 'max_name', this.value || null)" placeholder="budget_max" />
-                            <span>Default Max Value:</span><input type="text" class="form-input" style="padding:3px 6px;font-size:12px;width:110px;" value="${{(f.default_max_value||'').replace(/"/g, '&quot;')}}" onchange="updateFieldProp(${{idx}}, 'default_max_value', this.value || null)" placeholder="5000" />
-                        </div>` : ''}}
-                        ${{showCalc ? `<div style="grid-column:1 / -1;display:flex;gap:8px;align-items:center;"><span style="font-size:11.5px;color:var(--ink-muted);">Formula:</span><input type="text" class="form-input" style="padding:3px 8px;font-size:12px;font-family:var(--font-mono);" value="${{(f.calculation_formula||'').replace(/"/g, '&quot;')}}" onchange="updateFieldProp(${{idx}}, 'calculation_formula', this.value)" placeholder="{{quantity}} * 49" /></div>` : ''}}
-                        ${{showFile ? `<div style="grid-column:1 / -1;display:flex;gap:8px;align-items:center;"><span style="font-size:11.5px;color:var(--ink-muted);">Allowed Extensions:</span><input type="text" class="form-input" style="padding:3px 8px;font-size:12px;width:220px;" value="${{(f.accept_extensions||'.pdf,.png,.jpg').replace(/"/g, '&quot;')}}" onchange="updateFieldProp(${{idx}}, 'accept_extensions', this.value)" /><span style="font-size:11.5px;color:var(--ink-muted);">Max MB:</span><input type="number" class="form-input" style="padding:3px 8px;font-size:12px;width:80px;" value="${{f.max_file_size_mb||10}}" onchange="updateFieldProp(${{idx}}, 'max_file_size_mb', parseInt(this.value)||10)" /></div>` : ''}}
-                        <div style="grid-column:1 / -1;display:flex;gap:8px;align-items:center;font-size:11.5px;color:var(--ink-muted);flex-wrap:wrap;">
-                            <span>Show if field:</span>
-                            <input type="text" class="form-input" style="padding:2px 6px;font-size:11.5px;width:120px;" value="${{condField.replace(/"/g, '&quot;')}}" placeholder="(always visible)" onchange="updateFieldCondition(${{idx}}, this.value, document.getElementById('cond_val_${{idx}}').value)" />
-                            <span>equals</span>
-                            <input type="text" id="cond_val_${{idx}}" class="form-input" style="padding:2px 6px;font-size:11.5px;width:110px;" value="${{condVal.replace(/"/g, '&quot;')}}" placeholder="value" onchange="updateFieldCondition(${{idx}}, '${{condField.replace(/'/g, '')}}', this.value)" />
-                            <span>Prefix:</span>
-                            <input type="text" class="form-input" style="padding:2px 6px;font-size:11.5px;width:65px;" value="${{(f.prefix_addon||'').replace(/"/g, '&quot;')}}" placeholder="+61" onchange="updateFieldProp(${{idx}}, 'prefix_addon', this.value)" />
-                            <span>GHL Key:</span>
-                            <input type="text" class="form-input" style="padding:2px 6px;font-size:11.5px;width:110px;font-family:var(--font-mono);" value="${{(f.ghl_custom_field_key||'').replace(/"/g, '&quot;')}}" placeholder="contact.cf_key" onchange="updateFieldProp(${{idx}}, 'ghl_custom_field_key', this.value)" />
-                            <span>GHL Field ID:</span>
-                            <input type="text" class="form-input" style="padding:2px 6px;font-size:11.5px;width:110px;font-family:var(--font-mono);" value="${{(f.ghl_custom_field_id||'').replace(/"/g, '&quot;')}}" placeholder="cf_id" onchange="updateFieldProp(${{idx}}, 'ghl_custom_field_id', this.value)" />
-                        </div>
-                        <details style="grid-column:1 / -1;">
-                            <summary style="cursor:pointer;font-size:11px;color:var(--ink-muted);">Validation, Regex &amp; Option Scores</summary>
-                            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px;font-size:11.5px;color:var(--ink-muted);">
-                                <span>Validator Preset:</span>
-                                <select class="form-select" style="padding:2px 6px;font-size:11.5px;width:130px;" onchange="updateFieldProp(${{idx}}, 'validator_preset', this.value)">
-                                    ${{['','email','phone','au_phone','au_postcode','url','numeric'].map(p => `<option value="${{p}}" ${{(f.validator_preset||'')===p?'selected':''}}>${{p || '(none)'}}</option>`).join('')}}
-                                </select>
-                                <span>Regex:</span>
-                                <input type="text" class="form-input" style="padding:2px 6px;font-size:11.5px;width:140px;font-family:var(--font-mono);" value="${{(f.pattern_regex||'').replace(/"/g, '&quot;')}}" placeholder="^[0-9]{{4}}$" onchange="updateFieldProp(${{idx}}, 'pattern_regex', this.value)" />
-                                <span>Pattern Error:</span>
-                                <input type="text" class="form-input" style="padding:2px 6px;font-size:11.5px;width:160px;" value="${{(f.pattern_error||'').replace(/"/g, '&quot;')}}" placeholder="Invalid format" onchange="updateFieldProp(${{idx}}, 'pattern_error', this.value)" />
-                                <span>Option Scores JSON:</span>
-                                <input type="text" class="form-input" style="padding:2px 6px;font-size:11.5px;width:190px;font-family:var(--font-mono);" value="${{scoresStr.replace(/"/g, '&quot;')}}" placeholder='{{"High":5}}' onchange="updateFieldOptionScores(${{idx}}, this.value)" />
-                            </div>
-                        </details>
-                    </div>`;
-                }}).join('');
-            }}
-
-            function addVisualField(type) {{
-                const count = visualFieldsState.length + 1;
-                const isRange = type === 'range' || type === 'dual_range';
-                visualFieldsState.push({{
-                    name: type + '_' + count,
-                    label: type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' ') + ' ' + count,
-                    field_type: type,
-                    required: type === 'email' || type === 'consent',
-                    placeholder: '',
-                    options: ['select', 'radio', 'checkbox_group'].includes(type) ? ['Option 1', 'Option 2'] : [],
-                    width: 'full',
-                    step: 1,
-                    default_value: isRange ? '50' : '',
-                    help_text: '',
-                    min: isRange ? 0 : null,
-                    max: isRange ? 100 : null,
-                    step_increment: isRange ? 5 : null,
-                    max_name: type === 'dual_range' ? (type + '_' + count + '_max') : null,
-                    default_max_value: type === 'dual_range' ? '80' : null,
-                    unit_prefix: '',
-                    unit_suffix: '',
-                    prefix_addon: '',
-                    auto_advance: false,
-                    pattern_regex: '',
-                    pattern_error: '',
-                    validator_preset: '',
-                    option_scores: {{}},
-                    ghl_custom_field_key: '',
-                    ghl_custom_field_id: '',
-                    accept_extensions: type === 'file' ? '.pdf,.doc,.docx,.png,.jpg,.webp' : '',
-                    max_file_size_mb: 10,
-                    calculation_formula: type === 'calculated' ? '{{qty}} * 10' : '',
-                    condition: null
-                }});
-                syncTextareaFromVisual();
-                renderVisualFields();
-            }}
-
-            function updateFieldProp(idx, key, val) {{
-                if (!visualFieldsState[idx]) return;
-                visualFieldsState[idx][key] = val;
-                syncTextareaFromVisual();
-                if (key === 'field_type') renderVisualFields();
-            }}
-
-            function updateFieldNumberProp(idx, key, raw) {{
-                if (!visualFieldsState[idx]) return;
-                const trimmed = String(raw || '').trim();
-                if (!trimmed) {{
-                    visualFieldsState[idx][key] = null;
-                }} else {{
-                    const num = parseFloat(trimmed);
-                    visualFieldsState[idx][key] = Number.isFinite(num) ? num : null;
-                }}
-                syncTextareaFromVisual();
-            }}
-
-            function updateFieldOptionScores(idx, raw) {{
-                if (!visualFieldsState[idx]) return;
-                const trimmed = String(raw || '').trim();
-                if (!trimmed) {{
-                    visualFieldsState[idx].option_scores = {{}};
-                    syncTextareaFromVisual();
-                    return;
-                }}
-                try {{
-                    const parsed = JSON.parse(trimmed);
-                    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {{
-                        visualFieldsState[idx].option_scores = parsed;
-                        syncTextareaFromVisual();
-                        return;
-                    }}
-                }} catch (_) {{}}
-                showToast('Invalid Option Scores JSON (use e.g. {{"Option 1": 5}})', true);
-            }}
-
-            function updateFieldOptions(idx, csv) {{
-                if (!visualFieldsState[idx]) return;
-                visualFieldsState[idx].options = csv.split(',').map(s => s.trim()).filter(Boolean);
-                syncTextareaFromVisual();
-            }}
-
-            function updateFieldCondition(idx, fieldName, expectedVal) {{
-                if (!visualFieldsState[idx]) return;
-                if (!fieldName.trim()) {{
-                    visualFieldsState[idx].condition = null;
-                }} else {{
-                    visualFieldsState[idx].condition = {{
-                        field: fieldName.trim(),
-                        operator: 'equals',
-                        value: expectedVal.trim()
-                    }};
-                }}
-                syncTextareaFromVisual();
-            }}
-
-            function moveVisualField(idx, dir) {{
-                const target = idx + dir;
-                if (target < 0 || target >= visualFieldsState.length) return;
-                const tmp = visualFieldsState[idx];
-                visualFieldsState[idx] = visualFieldsState[target];
-                visualFieldsState[target] = tmp;
-                syncTextareaFromVisual();
-                renderVisualFields();
-            }}
-
-            function removeVisualField(idx) {{
-                visualFieldsState.splice(idx, 1);
-                syncTextareaFromVisual();
-                renderVisualFields();
-            }}
-
-            function createNewForm() {{
-                document.getElementById('form_id').value = '';
-                document.getElementById('formEditBadge').textContent = '(New)';
-                document.getElementById('form_title').value = 'New Lead Capture Form';
-                visualFieldsState = [
-                    {{ name: 'name', label: 'Full Name', field_type: 'text', required: true, placeholder: 'Jane Doe', options: [], width: 'half', step: 1 }},
-                    {{ name: 'email', label: 'Email Address', field_type: 'email', required: true, placeholder: 'jane@example.com', options: [], width: 'half', step: 1 }},
-                    {{ name: 'message', label: 'How can we help?', field_type: 'textarea', required: true, placeholder: '', options: [], width: 'full', step: 1 }}
-                ];
-                syncTextareaFromVisual();
-                renderVisualFields();
-                document.getElementById('form_title').focus();
-            }}
-
-            async function saveCurrentForm() {{
-                const idVal = parseInt(document.getElementById('form_id').value);
-                const title = document.getElementById('form_title').value.trim() || 'Contact Form';
-                let fields = [];
-                try {{
-                    fields = JSON.parse(document.getElementById('form_fields_json').value);
-                }} catch (e) {{
-                    showToast('Invalid Fields JSON: ' + e.message, true);
-                    return;
-                }}
-                let conditional_routes = [];
-                try {{
-                    conditional_routes = JSON.parse(document.getElementById('form_cond_routes_json').value || '[]');
-                }} catch (e) {{
-                    showToast('Invalid Conditional Routes JSON: ' + e.message, true);
-                    return;
-                }}
-                let ghl_tag_rules = [];
-                try {{
-                    ghl_tag_rules = JSON.parse(document.getElementById('form_ghl_tag_rules').value || '[]');
-                }} catch (e) {{
-                    showToast('Invalid GHL Tag Rules JSON: ' + e.message, true);
-                    return;
-                }}
-                let ghl_standard_field_map = {{}};
-                try {{
-                    ghl_standard_field_map = JSON.parse(document.getElementById('form_ghl_standard_map').value || '{{}}');
-                }} catch (e) {{
-                    showToast('Invalid GHL Standard Field Map JSON: ' + e.message, true);
-                    return;
-                }}
-                let ghl_attribution_field_map = {{}};
-                try {{
-                    ghl_attribution_field_map = JSON.parse(document.getElementById('form_ghl_attribution_map').value || '{{}}');
-                }} catch (e) {{
-                    showToast('Invalid GHL Attribution Field Map JSON: ' + e.message, true);
-                    return;
-                }}
-                const ghl_static_tags = document.getElementById('form_ghl_static_tags').value
-                    .split(',')
-                    .map(s => s.trim())
-                    .filter(Boolean);
-                const step_titles = document.getElementById('form_step_titles').value
-                    .split(',')
-                    .map(s => s.trim())
-                    .filter(Boolean);
-                const redir = document.getElementById('form_redirect_url').value.trim();
-                const wh = document.getElementById('form_webhook_url').value.trim();
-                const clearCaptchaSecret = document.getElementById('form_clear_captcha_secret').checked;
-                const settings = {{
-                    submit_label: document.getElementById('form_submit_label').value.trim() || 'Send Message',
-                    success_message: document.getElementById('form_success_msg').value.trim() || 'Thank you!',
-                    redirect_url: redir,
-                    recipient_email: document.getElementById('form_recipient_email').value.trim(),
-                    email_subject_template: document.getElementById('form_email_subject').value.trim() || '[Daypress Form] New submission: {{{{form_title}}}}',
-                    webhook_url: wh,
-                    step_titles,
-                    conditional_routes,
-                    auto_responder_enabled: document.getElementById('form_auto_resp_enabled').checked,
-                    auto_responder_email_field: document.getElementById('form_auto_resp_field').value.trim() || 'email',
-                    auto_responder_subject: document.getElementById('form_auto_resp_subj').value.trim(),
-                    auto_responder_body: document.getElementById('form_auto_resp_body').value,
-                    min_submit_seconds: parseInt(document.getElementById('form_min_sec').value) || 0,
-                    rate_limit_per_minute: parseInt(document.getElementById('form_rate_limit').value) || 10,
-                    captcha_provider: document.getElementById('form_captcha_provider').value,
-                    captcha_site_key: document.getElementById('form_captcha_site').value.trim(),
-                    captcha_secret_key: document.getElementById('form_captcha_secret').value.trim(),
-                    redirect_mode: document.getElementById('form_redirect_mode').value,
-                    thankyou_guard_enabled: document.getElementById('form_thankyou_guard').checked,
-                    lead_scoring_enabled: document.getElementById('form_lead_scoring_enabled').checked,
-                    lead_score_formula: document.getElementById('form_lead_score_formula').value.trim() || 'sum_clamped_1_10',
-                    conversion_event_name: document.getElementById('form_conversion_event_name').value.trim(),
-                    gtag_send_to: document.getElementById('form_gtag_send_to').value.trim(),
-                    fbq_event_name: document.getElementById('form_fbq_event_name').value.trim(),
-                    adflow_lead_label: document.getElementById('form_adflow_lead_label').value.trim(),
-                    ghl_enabled: document.getElementById('form_ghl_enabled').checked,
-                    ghl_dry_run: document.getElementById('form_ghl_dry_run').checked,
-                    ghl_api_version: document.getElementById('form_ghl_api_version').value.trim() || '2021-07-28',
-                    ghl_static_tags,
-                    ghl_tag_rules,
-                    ghl_standard_field_map,
-                    ghl_attribution_field_map,
-                    ghl_note_template: document.getElementById('form_ghl_note_template').value
-                }};
-                const res = await fetch('/d-admin/api/forms', {{
-                    method: 'POST',
-                    headers: {{ 'Content-Type': 'application/json' }},
-                    body: JSON.stringify({{
-                        action: 'save_form',
-                        id: idVal > 0 ? idVal : undefined,
-                        title,
-                        fields,
-                        settings,
-                        clear_captcha_secret: clearCaptchaSecret
-                    }})
-                }});
-                if (res.ok) {{
-                    showToast('✓ FormStudio schema & settings saved to SQLite!');
-                    setTimeout(() => location.reload(), 450);
-                }} else {{
-                    showToast('Failed to save form', true);
-                }}
-            }}
-
-            async function deleteForm(id) {{
-                if (!(await dayConfirm('Delete Form #' + id + ' and all its submissions?', {{ danger: true, okText: 'Delete' }}))) return;
-                const res = await fetch('/d-admin/api/forms', {{
-                    method: 'POST',
-                    headers: {{ 'Content-Type': 'application/json' }},
-                    body: JSON.stringify({{ action: 'delete_form', id }})
-                }});
-                if (res.ok) {{
-                    showToast('✓ Form deleted');
-                    setTimeout(() => window.location.href = '/d-admin/forms', 350);
-                }}
-            }}
-
-            async function toggleEntryStar(id) {{
-                const res = await fetch('/d-admin/api/forms', {{
-                    method: 'POST',
-                    headers: {{ 'Content-Type': 'application/json' }},
-                    body: JSON.stringify({{ action: 'toggle_entry_star', id }})
-                }});
-                if (res.ok) location.reload();
-            }}
-
-            async function updateEntryStatus(id, status) {{
-                if (!status) return;
-                const res = await fetch('/d-admin/api/forms', {{
-                    method: 'POST',
-                    headers: {{ 'Content-Type': 'application/json' }},
-                    body: JSON.stringify({{ action: 'update_entry_status', id, status }})
-                }});
-                if (res.ok) {{
-                    showToast('✓ Entry moved to ' + status);
-                    setTimeout(() => location.reload(), 300);
-                }}
-            }}
-
-            async function retryEntryEmail(id) {{
-                showToast('Dispatching notification email for entry #' + id + '...');
-                const res = await fetch('/d-admin/api/forms', {{
-                    method: 'POST',
-                    headers: {{ 'Content-Type': 'application/json' }},
-                    body: JSON.stringify({{ action: 'retry_email', id }})
-                }});
-                const data = await res.json().catch(() => ({{}}));
-                if (res.ok && data.email_status === 'sent') {{
-                    showToast('✓ Notification email sent!');
-                }} else {{
-                    showToast('Email status: ' + (data.email_status || 'failed') + (data.email_error ? ' (' + data.email_error + ')' : ''), true);
-                }}
-                setTimeout(() => location.reload(), 500);
-            }}
-
-            async function deleteFormEntry(id) {{
-                const res = await fetch('/d-admin/api/forms', {{
-                    method: 'POST',
-                    headers: {{ 'Content-Type': 'application/json' }},
-                    body: JSON.stringify({{ action: 'delete_entry', id }})
-                }});
-                if (res.ok) {{
-                    const row = document.getElementById('entry-row-' + id);
-                    if (row) row.remove();
-                    showToast('✓ Submission deleted');
-                }}
-            }}
-
-            async function retryCrmJob(jobId) {{
-                showToast('Retrying GoHighLevel CRM sync job #' + jobId + '...');
-                const res = await fetch('/wp-json/daypress/v1/integrations/ghl/retry/' + jobId, {{
-                    method: 'POST'
-                }});
-                const data = await res.json().catch(() => ({{}}));
-                if (res.ok && data.success) {{
-                    showToast('✓ CRM sync job #' + jobId + ' queued/dispatched (' + (data.status || 'updated') + ')');
-                    setTimeout(() => location.reload(), 450);
-                }} else {{
-                    showToast(data.message || 'CRM retry failed', true);
-                }}
-            }}
-
-            document.addEventListener('DOMContentLoaded', initVisualBuilder);
-        </script>
-        "##,
-        forms_list_html = forms_list_html,
-        edit_id = edit_id,
-        edit_title = edit_title,
-        edit_submit = escape_html(&parsed_settings.submit_label),
-        step_titles_csv = step_titles_csv,
-        edit_email = escape_html(&parsed_settings.recipient_email),
-        email_subj = escape_html(&parsed_settings.email_subject_template),
-        edit_success = escape_html(&parsed_settings.success_message),
-        redirect_url = escape_html(&parsed_settings.redirect_url),
-        webhook_url = escape_html(&parsed_settings.webhook_url),
-        auto_resp_checked = auto_resp_checked,
-        auto_resp_field = escape_html(&parsed_settings.auto_responder_email_field),
-        auto_resp_subj = escape_html(&parsed_settings.auto_responder_subject),
-        auto_resp_body = escape_html(&parsed_settings.auto_responder_body),
-        min_sec = parsed_settings.min_submit_seconds,
-        rate_limit = parsed_settings.rate_limit_per_minute,
-        cap_none = if parsed_settings.captcha_provider == "none" {
-            "selected"
-        } else {
-            ""
-        },
-        cap_turnstile = if parsed_settings.captcha_provider == "turnstile" {
-            "selected"
-        } else {
-            ""
-        },
-        cap_hcaptcha = if parsed_settings.captcha_provider == "hcaptcha" {
-            "selected"
-        } else {
-            ""
-        },
-        cap_site = escape_html(&parsed_settings.captcha_site_key),
-        cap_secret_badge = cap_secret_badge,
-        cap_secret_placeholder = escape_html(cap_secret_placeholder),
-        redir_ajax = if parsed_settings.redirect_mode == "redirect" {
-            ""
-        } else {
-            "selected"
-        },
-        redir_redirect = if parsed_settings.redirect_mode == "redirect" {
-            "selected"
-        } else {
-            ""
-        },
-        thankyou_guard_checked = thankyou_guard_checked,
-        lead_scoring_checked = lead_scoring_checked,
-        lead_score_formula = escape_html(&parsed_settings.lead_score_formula),
-        conversion_event_name = escape_html(&parsed_settings.conversion_event_name),
-        gtag_send_to = escape_html(&parsed_settings.gtag_send_to),
-        fbq_event_name = escape_html(&parsed_settings.fbq_event_name),
-        adflow_lead_label = escape_html(&parsed_settings.adflow_lead_label),
-        ghl_enabled_checked = ghl_enabled_checked,
-        ghl_dry_run_checked = ghl_dry_run_checked,
-        ghl_api_version = escape_html(&parsed_settings.ghl_api_version),
-        ghl_static_tags_csv = ghl_static_tags_csv,
-        ghl_note_template = escape_html(&parsed_settings.ghl_note_template),
-        ghl_standard_field_map_json = escape_html(&ghl_standard_field_map_json),
-        ghl_attribution_field_map_json = escape_html(&ghl_attribution_field_map_json),
-        ghl_tag_rules_json = escape_html(&ghl_tag_rules_json),
-        edit_fields_json = escape_html(&edit_fields_json),
-        cond_routes_json = escape_html(&cond_routes_json),
-        entry_count = entries.len(),
-        status_tabs = status_tabs,
-        status_filter = escape_html(status_filter),
-        search_query = escape_html(search_query),
-        entries_rows = entries_rows,
-        crm_pending = crm_summary.pending,
-        crm_processing = crm_summary.processing,
-        crm_succeeded = crm_summary.succeeded,
-        crm_dry_run = crm_summary.dry_run,
-        crm_dead_letter = crm_summary.dead_letter,
-        crm_queue_rows = crm_queue_rows
-    );
-
-    render_admin_shell("forms", "FormStudio & Vault", &body, settings)
-}
-
 // 7. Snapshot & Hot Backup Manager (/d-admin/backups)
 pub fn render_backups_view(
     settings: &DaypressSettingsResponse,
@@ -2604,8 +1286,8 @@ pub fn render_backups_view(
                 <td>{size_kb} KB</td>
                 <td style="color:var(--ink-muted);">{created_at}</td>
                 <td style="display:flex;gap:8px;">
-                    <a href="/d-admin/backups/download/{fname}" class="btn btn-secondary" style="padding:4px 10px;font-size:12px;">⬇ Download</a>
-                    <button type="button" class="btn btn-secondary" style="padding:4px 10px;font-size:12px;color:var(--press);" onclick="restoreSnapshot('{fname}')">↺ Restore</button>
+                    <a href="/d-admin/backups/download/{fname}" class="btn btn-secondary" style="padding:4px 10px;font-size:12px;">â¬‡ Download</a>
+                    <button type="button" class="btn btn-secondary" style="padding:4px 10px;font-size:12px;color:var(--press);" onclick="restoreSnapshot('{fname}')">â†º Restore</button>
                     <button type="button" class="btn btn-danger" style="padding:4px 10px;font-size:12px;" onclick="deleteSnapshot('{fname}')">Delete</button>
                 </td>
             </tr>"#,
@@ -2630,8 +1312,8 @@ pub fn render_backups_view(
                 <p class="page-subtitle">Zero-downtime SQLite <code>VACUUM INTO</code> point-in-time snapshots, 1-click restores, and portable archives</p>
             </div>
             <div style="display:flex;gap:10px;">
-                <a href="/d-admin/export-json" class="btn btn-secondary">⬇ JSON Bundle</a>
-                <a href="/d-admin/export-wxr" class="btn btn-secondary">⬇ WXR XML</a>
+                <a href="/d-admin/export-json" class="btn btn-secondary">â¬‡ JSON Bundle</a>
+                <a href="/d-admin/export-wxr" class="btn btn-secondary">â¬‡ WXR XML</a>
             </div>
         </div>
 
@@ -2672,7 +1354,7 @@ pub fn render_backups_view(
                     body: JSON.stringify({{ action: 'create', label: label || undefined }})
                 }});
                 if (res.ok) {{
-                    showToast('✓ Hot SQLite snapshot created!');
+                    showToast('âœ“ Hot SQLite snapshot created!');
                     setTimeout(() => location.reload(), 450);
                 }} else {{
                     showToast('Failed to create snapshot', true);
@@ -2687,7 +1369,7 @@ pub fn render_backups_view(
                     body: JSON.stringify({{ action: 'restore', filename }})
                 }});
                 if (res.ok) {{
-                    showToast('✓ Restored snapshot ' + filename + '!');
+                    showToast('âœ“ Restored snapshot ' + filename + '!');
                     setTimeout(() => location.reload(), 600);
                 }} else {{
                     showToast('Failed to restore snapshot', true);
@@ -2702,7 +1384,7 @@ pub fn render_backups_view(
                     body: JSON.stringify({{ action: 'delete', filename }})
                 }});
                 if (res.ok) {{
-                    showToast('✓ Snapshot deleted');
+                    showToast('âœ“ Snapshot deleted');
                     setTimeout(() => location.reload(), 350);
                 }} else {{
                     showToast('Failed to delete snapshot', true);

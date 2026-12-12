@@ -158,10 +158,14 @@ pub struct NavState {
     pub sub_plug_new: &'static str,
     pub sub_plug_editor: &'static str,
     pub is_seo: &'static str,
+    pub is_forms: &'static str,
+    pub is_forms_open: &'static str,
+    pub sub_forms_all: &'static str,
+    pub sub_forms_new: &'static str,
+    pub sub_forms_entries: &'static str,
     pub is_marketing: &'static str,
     pub is_marketing_open: &'static str,
     pub sub_mkt_overview: &'static str,
-    pub is_forms: &'static str,
     pub is_newsletters: &'static str,
     pub is_whatsapp_chat: &'static str,
     pub is_webhooks: &'static str,
@@ -192,6 +196,7 @@ pub struct NavState {
     pub sub_set_media: &'static str,
     pub sub_set_perm: &'static str,
     pub sub_set_priv: &'static str,
+    pub sub_set_email: &'static str,
     pub sub_set_lang: &'static str,
     pub is_publish: &'static str,
     pub is_engine: &'static str,
@@ -371,9 +376,33 @@ impl NavState {
         };
 
         let is_seo = if current_tab == "seo" { "active" } else { "" };
+        let is_forms = if current_tab == "forms"
+            || current_tab == "forms-new"
+            || current_tab == "forms-edit"
+            || current_tab == "forms-entries"
+        {
+            "active"
+        } else {
+            ""
+        };
+        let is_forms_open = if !is_forms.is_empty() { "open" } else { "" };
+        let sub_forms_all = if current_tab == "forms" || current_tab == "forms-edit" {
+            "active"
+        } else {
+            ""
+        };
+        let sub_forms_new = if current_tab == "forms-new" {
+            "active"
+        } else {
+            ""
+        };
+        let sub_forms_entries = if current_tab == "forms-entries" {
+            "active"
+        } else {
+            ""
+        };
         let is_marketing = if current_tab == "marketing"
             || current_tab == "seo"
-            || current_tab == "forms"
             || current_tab == "newsletters"
             || current_tab == "analytics"
             || current_tab == "whatsapp-chat"
@@ -388,7 +417,6 @@ impl NavState {
         } else {
             ""
         };
-        let is_forms = if current_tab == "forms" { "active" } else { "" };
         let is_newsletters = if current_tab == "newsletters" {
             "active"
         } else {
@@ -496,6 +524,8 @@ impl NavState {
             || current_tab == "options-media"
             || current_tab == "permalinks"
             || current_tab == "privacy"
+            || current_tab == "email"
+            || current_tab == "options-email"
             || current_tab == "languages"
             || current_tab == "i18n"
         {
@@ -538,6 +568,14 @@ impl NavState {
             ""
         };
         let sub_set_priv = if current_tab == "privacy" || current_tab == "settings-privacy" {
+            "active"
+        } else {
+            ""
+        };
+        let sub_set_email = if current_tab == "email"
+            || current_tab == "options-email"
+            || current_tab == "settings-email"
+        {
             "active"
         } else {
             ""
@@ -604,10 +642,14 @@ impl NavState {
             sub_plug_new,
             sub_plug_editor,
             is_seo,
+            is_forms,
+            is_forms_open,
+            sub_forms_all,
+            sub_forms_new,
+            sub_forms_entries,
             is_marketing,
             is_marketing_open,
             sub_mkt_overview,
-            is_forms,
             is_newsletters,
             is_whatsapp_chat,
             is_webhooks,
@@ -638,6 +680,7 @@ impl NavState {
             sub_set_media,
             sub_set_perm,
             sub_set_priv,
+            sub_set_email,
             sub_set_lang,
             is_publish,
             is_engine,

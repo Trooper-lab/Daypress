@@ -107,7 +107,7 @@ pub const JS_ACF_RENDER: &str = r###"
                             <div style="display: ${isCollapsed ? 'none' : 'block'};">
                                 ${controlsHtml}
                                 <div style="padding: 12px 14px;">
-                                    ${headingsEditorHtml || '<div style="font-size: 12px; color: var(--ink-muted); margin-bottom: 6px;">Dynamic ACF / Gutenberg template block</div>'}
+                                    ${headingsEditorHtml || (b.blockType === 'Gutenberg: shortcode' && b.innerHtml ? `<div style="font-family: var(--font-mono); font-size: 12.5px; padding: 6px 10px; background: var(--paper-sunk); border: 1px solid var(--rule); border-radius: var(--radius-sm); color: var(--ink);">${escapeAttr(b.innerHtml)}</div>` : '<div style="font-size: 12px; color: var(--ink-muted); margin-bottom: 6px;">Dynamic ACF / Gutenberg template block</div>')}
                                     ${paragraphsEditorHtml}
                                     ${buttonsEditorHtml}
                                     <div id="acfRawWrap_${i}" style="display: ${b.showRaw ? 'block' : 'none'}; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--rule);">

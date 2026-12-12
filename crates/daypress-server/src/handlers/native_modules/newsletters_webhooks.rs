@@ -238,10 +238,12 @@ pub async fn handle_admin_newsletters(State(db): State<Database>) -> Html<String
                             <label class="form-label">Delivery Transport</label>
                             <select id="nlTransport" class="form-select">
                                 <option value="smtp" {tr_smtp_sel}>SMTP (Standard / Lettre)</option>
+                                <option value="postmark">Postmark HTTP API</option>
                                 <option value="resend" {tr_resend_sel}>Resend HTTP API</option>
-                                <option value="ses" {tr_ses_sel}>AWS SES Relay</option>
+                                <option value="ses" {tr_ses_sel}>AWS SES (SigV4 / Relay)</option>
                                 <option value="log_only" {tr_log_sel}>Local SQLite Audit Log Only</option>
                             </select>
+                            <p style="font-size:11.5px;color:var(--ink-muted);margin:6px 0 0;">For Agency Relay, Catch-All safety mode, encrypted credentials, and 30-day delivery logs, open <a href="/d-admin/options-email" style="color:var(--press);">Settings &rarr; Email</a>.</p>
                         </div>
                         <div class="form-group">
                             <label class="form-label">Resend API Key <span style="font-weight:400;font-size:11px;color:var(--ink-muted);">(Optional)</span></label>

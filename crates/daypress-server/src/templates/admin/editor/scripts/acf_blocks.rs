@@ -6,7 +6,7 @@ pub const JS_ACF_BLOCKS: &str = r###"
                 acfBlocks = [];
 
                 if (raw.includes('<!-- wp:')) {
-                    const commentRegex = /<!--\s*(\/)?wp:([a-z0-9_-]+(?:\/[a-z0-9_-]+)?)\s*([\s\S]*?)?-->/gi;
+                    const commentRegex = /<!--\s*(\/)?wp:([a-z0-9_-]+(?:\/[a-z0-9_-]+)?)\s*([\s\S]*?)-->/gi;
                     let lastIndex = 0;
                     let match;
                     const blockStack = [];

@@ -269,12 +269,13 @@ pub const JS_INSPECTOR_CONTENT: &str = r###"
             case "NativeForm": {
                 const fid = data.form_id !== undefined ? data.form_id : 1;
                 container.innerHTML = `
-                    <div class="cad-row"><span class="cad-label">FormStudio ID</span><input type="number" class="cad-input font-mono" style="flex:1;" data-key="form_id" value="${fid}" min="1"></div>
+                    <div class="cad-row"><span class="cad-label">Form</span><select class="cad-select" style="flex:1;" data-key="form_id" id="daystudio-form-picker-select"><option value="${fid}">Form #${fid} (loading...)</option></select></div>
                     <div class="cad-row"><span class="cad-label">Form Heading</span><input type="text" class="cad-input" style="flex:1;" data-key="title" value="${esc(data.title)}"></div>
                     <div class="cad-row"><span class="cad-label">Submit Button</span><input type="text" class="cad-input" style="flex:1;" data-key="button_text" value="${esc(data.button_text || 'Send Message')}"></div>
                     <div class="cad-row"><span class="cad-label">Custom Endpoint</span><input type="text" class="cad-input font-mono" style="flex:1;" data-key="endpoint" value="${esc(data.endpoint)}" placeholder="/wp-json/daypress/v1/forms/${fid}/submit"></div>
-                    <div class="cad-row" style="margin-top:6px;"><a href="/d-admin/forms?form_id=${fid}" target="_blank" style="font-size:11px;color:var(--day-accent, #3b82f6);text-decoration:none;font-weight:600;">&#8599; Open Form #${fid} in FormStudio Builder</a></div>
+                    <div class="cad-row" style="margin-top:6px;display:flex;gap:10px;justify-content:space-between;"><a id="daystudio-form-edit-link" href="/d-admin/forms/edit?id=${fid}" target="_blank" style="font-size:11px;color:var(--day-accent, #3b82f6);text-decoration:none;font-weight:600;">&#8599; Edit Form #${fid}</a><a href="/d-admin/forms/new" target="_blank" style="font-size:11px;color:var(--day-muted);text-decoration:none;font-weight:500;">+ New Form</a></div>
                 `;
+                if (window.enhanceDayStudioFormSelect) window.enhanceDayStudioFormSelect(container, fid);
                 break;
             }
             case "SearchForm": {

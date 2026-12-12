@@ -203,7 +203,7 @@ pub(crate) async fn save_analytics_settings_handler(
     })))
 }
 
-// --- Native Subsystems: Transactional Email Handler ---
+// --- Native Subsystems: Transactional Email Dispatcher, Settings, Queue & Logs ---
 
 pub(crate) async fn send_email_handler(
     _auth: crate::auth::AdminUser,
@@ -214,6 +214,124 @@ pub(crate) async fn send_email_handler(
     Ok(Json(serde_json::json!({
         "success": true,
         "message": "Email dispatched and logged successfully."
+    })))
+}
+
+pub(crate) async fn get_email_status_handler(
+    _auth: crate::auth::AdminUser,
+    State(db): State<Database>,
+) -> Result<Json<crate::email::EmailStatusResponse>, AppError> {
+    Ok(Json(crate::email::get_email_status(&db)))
+}
+
+pub(crate) async fn save_email_settings_handler(
+    _auth: crate::auth::AdminUser,
+    State(db): State<Database>,
+    Json(payload): Json<crate::email::UpdateEmailSettingsRequest>,
+) -> Result<Json<crate::email::EmailStatusResponse>, AppError> {
+    let updated = crate::email::save_site_email_settings(&db, &payload)?;
+    Ok(Json(updated))
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct TestEmailPayload {
+    pub to: Option<String>,
+    pub subject: Option<String>,
+}
+
+pub(crate) async fn send_test_email_handler(
+    _auth: crate::auth::AdminUser,
+    State(db): State<Database>,
+    Json(payload): Json<TestEmailPayload>,
+) -> Result<Json<crate::email::EmailSendOutcome>, AppError> {
+    let outcome = crate::email::send_test_email_sync(
+        &db,
+        payload.to.as_deref(),
+        payload.subject.as_deref(),
+    )
+    .await?;
+    Ok(Json(outcome))
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct EmailListQuery {
+    pub limit: Option<i64>,
+}
+
+pub(crate) async fn get_email_queue_handler(
+    _auth: crate::auth::AdminUser,
+    State(db): State<Database>,
+    Query(q): Query<EmailListQuery>,
+) -> Result<Json<Value>, AppError> {
+    let lim = q.limit.unwrap_or(100).clamp(1, 300);
+    let jobs = db.list_email_queue(lim)?;
+    let summary = db.get_email_queue_summary()?;
+    Ok(Json(serde_json::json!({
+        "summary": summary,
+        "jobs": jobs,
+    })))
+}
+
+pub(crate) async fn process_email_queue_handler(
+    _auth: crate::auth::AdminUser,
+    State(db): State<Database>,
+) -> Result<Json<Value>, AppError> {
+    let processed = crate::email::process_due_email_jobs_once(&db, 25).await;
+    let summary = db.get_email_queue_summary()?;
+    Ok(Json(serde_json::json!({
+        "processed": processed,
+        "summary": summary,
+    })))
+}
+
+pub(crate) async fn retry_email_queue_job_handler(
+    _auth: crate::auth::AdminUser,
+    State(db): State<Database>,
+    AxPath(id): AxPath<i64>,
+) -> Result<Json<crate::email::EmailSendOutcome>, AppError> {
+    let job = db.retry_email_job_now(id)?;
+    let outcome = crate::email::execute_claimed_email_job(&db, &job).await;
+    Ok(Json(outcome))
+}
+
+pub(crate) async fn cancel_email_queue_job_handler(
+    _auth: crate::auth::AdminUser,
+    State(db): State<Database>,
+    AxPath(id): AxPath<i64>,
+) -> Result<Json<Value>, AppError> {
+    let cancelled = db.cancel_email_job(id)?;
+    Ok(Json(serde_json::json!({
+        "cancelled": cancelled,
+        "id": id,
+    })))
+}
+
+pub(crate) async fn get_email_logs_handler(
+    _auth: crate::auth::AdminUser,
+    State(db): State<Database>,
+    Query(q): Query<EmailListQuery>,
+) -> Result<Json<Value>, AppError> {
+    let lim = q.limit.unwrap_or(100).clamp(1, 500);
+    let logs = db.list_email_logs_full(lim)?;
+    let retention = crate::email::load_site_email_settings(&db).retention_days;
+    let stats = db.get_email_delivery_stats(retention)?;
+    Ok(Json(serde_json::json!({
+        "retention_days": retention,
+        "stats": stats,
+        "logs": logs,
+    })))
+}
+
+pub(crate) async fn prune_email_logs_handler(
+    _auth: crate::auth::AdminUser,
+    State(db): State<Database>,
+) -> Result<Json<Value>, AppError> {
+    let retention = crate::email::load_site_email_settings(&db).retention_days;
+    let (pruned_logs, pruned_queue) = db.prune_expired_email_records(retention)?;
+    Ok(Json(serde_json::json!({
+        "retention_days": retention,
+        "pruned_logs": pruned_logs,
+        "pruned_queue": pruned_queue,
     })))
 }
 

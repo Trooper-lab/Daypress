@@ -168,14 +168,16 @@ pub fn render_settings_view(settings: &DaypressSettingsResponse) -> String {
                         </td>
                     </tr>
                     <tr>
-                        <th scope="row">Email Delivery (SMTP)</th>
+                        <th scope="row">Email Delivery</th>
                         <td>
                             <p style="font-size: 13px; color: var(--ink-muted); line-height: 1.55; margin-bottom: 10px; max-width: 64ch;">
-                                Form notifications, password reset links, and magic sign-in links are sent over SMTP. Configure the server with
-                                <code>DAYPRESS_SMTP_HOST</code>, <code>DAYPRESS_SMTP_PORT</code>, <code>DAYPRESS_SMTP_SECURITY</code>,
-                                <code>DAYPRESS_SMTP_USER</code>, <code>DAYPRESS_SMTP_PASSWORD</code>, and <code>DAYPRESS_SMTP_FROM</code>.
+                                Form notifications, password reset links, newsletters, and user alerts are delivered through the 2-tier Email Relay (Agency Relay or custom Postmark, Resend, AWS SES, and SMTP).
+                                Manage providers, encrypted secrets, delivery safety mode (<code>live</code> / <code>catch_all</code> / <code>log_only</code>), and logs under <a href="/d-admin/options-email" style="color: var(--press); font-weight: 500;">Settings &rarr; Email</a>.
                             </p>
-                            <button type="button" class="btn btn-secondary" id="sendTestEmailBtn" onclick="sendTestEmail()">Send test email to the administration address</button>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                                <a href="/d-admin/options-email" class="btn btn-secondary">Open Email Delivery Settings &rarr;</a>
+                                <button type="button" class="btn btn-secondary" id="sendTestEmailBtn" onclick="sendTestEmail()">Send test email to the administration address</button>
+                            </div>
                             <p id="testEmailResult" style="font-size: 13px; margin-top: 8px;"></p>
                         </td>
                     </tr>

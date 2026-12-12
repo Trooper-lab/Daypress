@@ -179,6 +179,7 @@ fn build_cors_layer(database: &Database) -> CorsLayer {
 pub fn create_app(database: Database) -> Router {
     if tokio::runtime::Handle::try_current().is_ok() {
         crate::adapters::database::crm_sync::spawn_crm_retry_worker(database.clone());
+        crate::adapters::database::email_queue::spawn_email_retry_worker(database.clone());
     }
 
     let cors = build_cors_layer(&database);
@@ -356,8 +357,12 @@ pub fn create_app(database: Database) -> Router {
         .route("/d-admin/api/redirects", post(handle_api_redirects))
         .route("/d-admin/marketing", get(handle_admin_marketing))
         .route("/d-admin/forms", get(handle_admin_forms))
+        .route("/d-admin/forms/new", get(handle_admin_form_new))
+        .route("/d-admin/forms/edit", get(handle_admin_form_edit))
+        .route("/d-admin/forms/entries", get(handle_admin_form_entries))
         .route("/d-admin/daypress-forms", get(handle_admin_forms))
         .route("/d-admin/api/forms", post(handle_api_forms))
+        .route("/d-admin/api/forms/list", get(handle_api_forms_list))
         .route("/d-admin/newsletters", get(handle_admin_newsletters))
         .route(
             "/d-admin/api/newsletters/export-csv",
@@ -422,6 +427,7 @@ pub fn create_app(database: Database) -> Router {
         )
         // 9. Settings
         .route("/d-admin/options-general", get(handle_admin_settings))
+        .route("/d-admin/options-email", get(handle_admin_options_email))
         .route(
             "/d-admin/options-writing",
             get(handle_admin_options_writing),

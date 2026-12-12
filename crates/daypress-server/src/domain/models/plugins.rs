@@ -581,6 +581,29 @@ pub struct DaypressForm {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FormPlacement {
+    pub target_type: String,
+    pub target_id: i64,
+    pub title: String,
+    pub slug: String,
+    pub status: String,
+    pub editor_mode: String,
+    pub placement_kind: String,
+    pub edit_url: String,
+    pub view_url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct FormAttachTarget {
+    pub id: i64,
+    pub title: String,
+    pub slug: String,
+    pub post_type: String,
+    pub status: String,
+    pub editor_mode: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FormSubmitRequest {
     pub data: serde_json::Value,
@@ -828,6 +851,63 @@ pub struct EmailLogEntry {
     pub latency_ms: i64,
     pub error_message: Option<String>,
     pub created_at: String,
+    #[serde(default)]
+    pub delivery_mode: String,
+    #[serde(default)]
+    pub effective_recipient: String,
+    #[serde(default)]
+    pub from_email: String,
+    #[serde(default)]
+    pub reply_to: String,
+    #[serde(default)]
+    pub provider_message_id: Option<String>,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub category: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmailQueueEntry {
+    pub id: i64,
+    pub recipient: String,
+    pub subject: String,
+    pub from_email: String,
+    pub from_name: String,
+    pub reply_to: String,
+    pub category: String,
+    pub attempts: i64,
+    pub max_attempts: i64,
+    pub status: String,
+    pub next_retry_at: String,
+    pub last_error: Option<String>,
+    pub transport: String,
+    pub delivery_mode: String,
+    pub provider_message_id: Option<String>,
+    pub related_entry_id: Option<i64>,
+    pub body_wiped: bool,
+    pub sent_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EmailQueueSummary {
+    pub pending: i64,
+    pub processing: i64,
+    pub sent: i64,
+    pub dead_letter: i64,
+    pub cancelled: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct EmailDeliveryStats {
+    pub delivered: i64,
+    pub intercepted: i64,
+    pub logged_only: i64,
+    pub failed: i64,
+    pub retrying: i64,
+    pub total: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,7 +1,7 @@
 #![allow(unused_imports)]
 use super::*;
 use crate::adapters::database::crm_sync::THANKYOU_TOKEN_DEFAULT_TTL_SECS;
-use crate::auth::{AuthUser, OptionalAuthUser};
+use crate::auth::{AdminUser, AuthUser, OptionalAuthUser};
 use crate::db::Database;
 use crate::errors::AppError;
 use crate::integrations::ghl::{dispatch_ghl_job_with_options, GhlClientOptions};
@@ -592,6 +592,345 @@ fn append_dp_lead_query(redirect_url: &str, dp_lead: Option<&str>) -> String {
     }
 }
 
+fn format_attachment_size(bytes: u64) -> String {
+    if bytes >= 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else if bytes >= 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn prettify_field_key(key: &str) -> String {
+    key.trim()
+        .trim_start_matches('_')
+        .split(['_', '-'])
+        .filter(|p| !p.is_empty())
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut s = first.to_uppercase().collect::<String>();
+                    s.push_str(chars.as_str());
+                    s
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn url_encode_path_segment(raw: &str) -> String {
+    let mut out = String::new();
+    for b in raw.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+/// Detects the submitter's email address from form fields / submission map for Smart Reply-To.
+pub(crate) fn detect_submitter_reply_to(
+    form_fields: &[FormFieldSchema],
+    form_settings: &FormSettings,
+    data_map: &serde_json::Map<String, Value>,
+) -> Option<String> {
+    let mut candidate_keys: Vec<&str> = Vec::new();
+    let configured_key = form_settings.auto_responder_email_field.trim();
+    if !configured_key.is_empty() {
+        candidate_keys.push(configured_key);
+    }
+    for f in form_fields {
+        if f.field_type.eq_ignore_ascii_case("email")
+            || f.validator_preset.eq_ignore_ascii_case("email")
+        {
+            let name = f.name.trim();
+            if !name.is_empty() && !candidate_keys.contains(&name) {
+                candidate_keys.push(name);
+            }
+        }
+    }
+    for fallback in ["email", "e_mail", "your_email", "contact_email", "mail"] {
+        if !candidate_keys.contains(&fallback) {
+            candidate_keys.push(fallback);
+        }
+    }
+    for key in candidate_keys {
+        if let Some(val) = data_map.get(key) {
+            let s = value_as_trimmed_string(val);
+            if crate::email::is_valid_single_email(&s) {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+/// Builds the refreshed, inline-styled editorial HTML + plain-text form notification email
+/// with human-readable field labels, Lead Score, attribution summary, and safe Lead Vault attachment links.
+#[allow(clippy::too_many_arguments)]
+pub fn build_form_notification_email_bodies(
+    site_title: &str,
+    base_url: &str,
+    form_rec: &DaypressForm,
+    form_fields: &[FormFieldSchema],
+    entry_id: i64,
+    data_map: &serde_json::Map<String, Value>,
+    attachments: &[FormAttachmentMeta],
+    source_url: &str,
+    lead_score: Option<i64>,
+    attribution: &serde_json::Map<String, Value>,
+    submitter_reply_to: Option<&str>,
+) -> (String, String) {
+    let esc = crate::templates::utils::escape_html;
+    let base_trimmed = base_url.trim_end_matches('/');
+    let vault_url = format!("{base_trimmed}/d-admin/forms/entries?form_id={}", form_rec.id);
+
+    // Map field name -> (human label, field_type) in schema order
+    let mut label_map: std::collections::HashMap<String, (String, String)> =
+        std::collections::HashMap::new();
+    let mut ordered_keys: Vec<String> = Vec::new();
+    for f in form_fields {
+        let name = f.name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        let lbl = if f.label.trim().is_empty() {
+            prettify_field_key(name)
+        } else {
+            f.label.trim().to_string()
+        };
+        label_map.insert(name.to_string(), (lbl, f.field_type.clone()));
+        if !ordered_keys.iter().any(|k| k == name) {
+            ordered_keys.push(name.to_string());
+        }
+    }
+    for k in data_map.keys() {
+        if !ordered_keys.iter().any(|ok| ok == k) {
+            ordered_keys.push(k.clone());
+        }
+    }
+
+    let mut summary_rows = Vec::new();
+    let mut text_lines = Vec::new();
+    for k in &ordered_keys {
+        if k.starts_with("_np_")
+            || k.starts_with("_dp_")
+            || k.starts_with("_lead_score")
+            || ATTRIBUTION_KEYS.contains(&k.as_str())
+        {
+            continue;
+        }
+        let Some(v) = data_map.get(k) else {
+            continue;
+        };
+        let val_str = value_as_trimmed_string(v);
+        if val_str.is_empty() {
+            continue;
+        }
+        let (label, ftype) = label_map
+            .get(k)
+            .cloned()
+            .unwrap_or_else(|| (prettify_field_key(k), String::new()));
+
+        let rendered_val = if (ftype == "email" || crate::email::is_valid_single_email(&val_str))
+            && crate::email::is_valid_single_email(&val_str)
+        {
+            format!(
+                r#"<a href="mailto:{e}" style="color:#2a3bd0;text-decoration:none;">{e}</a>"#,
+                e = esc(&val_str)
+            )
+        } else if ftype == "tel" {
+            let tel_href: String = val_str
+                .chars()
+                .filter(|c| c.is_ascii_digit() || *c == '+')
+                .collect();
+            if !tel_href.is_empty() {
+                format!(
+                    r#"<a href="tel:{h}" style="color:#2a3bd0;text-decoration:none;">{v}</a>"#,
+                    h = esc(&tel_href),
+                    v = esc(&val_str)
+                )
+            } else {
+                esc(&val_str)
+            }
+        } else {
+            esc(&val_str).replace('\n', "<br/>")
+        };
+
+        summary_rows.push(format!(
+            r#"<tr>
+                <td style="padding:10px 14px;border-bottom:1px solid #e7e0d1;font-weight:600;color:#16171a;width:36%;vertical-align:top;font-size:13.5px;">{lbl}</td>
+                <td style="padding:10px 14px;border-bottom:1px solid #e7e0d1;color:#33322e;vertical-align:top;font-size:13.5px;line-height:1.5;">{val}</td>
+            </tr>"#,
+            lbl = esc(&label),
+            val = rendered_val
+        ));
+        text_lines.push(format!("{label}: {val_str}"));
+    }
+
+    // Attachments section with authenticated Lead Vault links
+    let mut attachments_html = String::new();
+    let mut attachments_text = Vec::new();
+    if !attachments.is_empty() {
+        let mut att_items = Vec::new();
+        for att in attachments {
+            let safe_disp = if att.original_name.trim().is_empty() {
+                att.filename.as_str()
+            } else {
+                att.original_name.as_str()
+            };
+            let dl_url = format!(
+                "{base_trimmed}/d-admin/forms/attachment/{entry_id}/{}",
+                url_encode_path_segment(&att.filename)
+            );
+            let size_lbl = format_attachment_size(att.size_bytes);
+            att_items.push(format!(
+                r#"<li style="margin:0 0 6px;"><a href="{url}" style="color:#2a3bd0;font-weight:600;text-decoration:none;">{name}</a> <span style="font-family:monospace;font-size:11.5px;color:#5a5852;">({size} &middot; Lead Vault)</span></li>"#,
+                url = esc(&dl_url),
+                name = esc(safe_disp),
+                size = esc(&size_lbl)
+            ));
+            attachments_text.push(format!("- {safe_disp} ({size_lbl}): {dl_url}"));
+        }
+        attachments_html = format!(
+            r#"<div style="margin-top:18px;padding:14px 16px;background:#f3eee4;border:1px solid #d6cfc2;">
+                <div style="font-family:monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#5a5852;margin-bottom:8px;">Attachments (Authenticated Lead Vault Links)</div>
+                <ul style="margin:0;padding-left:18px;font-size:13px;">{}</ul>
+                <div style="font-size:11.5px;color:#5a5852;margin-top:6px;">Files remain protected inside Daypress Lead Vault; admin sign-in is required to download.</div>
+            </div>"#,
+            att_items.join("")
+        );
+    }
+
+    // Lead Score badge
+    let score_pill_html = match lead_score {
+        Some(score) => format!(
+            r#"<span style="display:inline-block;padding:3px 9px;background:#3d5a39;color:#fbf8f2;font-family:monospace;font-size:11.5px;font-weight:600;letter-spacing:0.04em;margin-left:8px;">LEAD SCORE {score}/10</span>"#
+        ),
+        None => String::new(),
+    };
+
+    // Attribution & Source section
+    let mut attr_rows = Vec::new();
+    let mut attr_text = Vec::new();
+    let effective_source_url = attribution
+        .get("_source_url")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(source_url);
+    if !effective_source_url.trim().is_empty() {
+        attr_rows.push(("Page URL", effective_source_url.trim().to_string()));
+    }
+    let attr_labels: &[(&str, &str)] = &[
+        ("_attribution_channel", "Channel"),
+        ("_utm_source", "UTM Source"),
+        ("_utm_medium", "UTM Medium"),
+        ("_utm_campaign", "UTM Campaign"),
+        ("_utm_term", "UTM Term"),
+        ("_utm_content", "UTM Content"),
+        ("_gclid", "GCLID"),
+        ("_fbclid", "FBCLID"),
+        ("_msclkid", "MSCLKID"),
+        ("_ttclid", "TTCLID"),
+        ("_landing_url", "Landing URL"),
+        ("_referrer", "Referrer"),
+    ];
+    for &(key, label) in attr_labels {
+        if let Some(val) = attribution.get(key).map(value_as_trimmed_string) {
+            if !val.is_empty() {
+                attr_rows.push((label, val));
+            }
+        }
+    }
+    let attribution_html = if !attr_rows.is_empty() {
+        let mut cells = Vec::new();
+        for (lbl, val) in &attr_rows {
+            cells.push(format!(
+                r#"<tr><td style="padding:4px 8px 4px 0;font-family:monospace;font-size:11.5px;color:#5a5852;white-space:nowrap;">{}</td><td style="padding:4px 0;font-family:monospace;font-size:11.5px;color:#16171a;word-break:break-all;">{}</td></tr>"#,
+                esc(lbl),
+                esc(val)
+            ));
+            attr_text.push(format!("{lbl}: {val}"));
+        }
+        format!(
+            r#"<div style="margin-top:18px;padding:12px 16px;background:#f3eee4;border-top:2px solid #16171a;">
+                <div style="font-family:monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#5a5852;margin-bottom:6px;">Attribution &amp; Lead Context</div>
+                <table style="width:100%;border-collapse:collapse;"><tbody>{}</tbody></table>
+            </div>"#,
+            cells.join("")
+        )
+    } else {
+        String::new()
+    };
+
+    let reply_hint_html = match submitter_reply_to {
+        Some(email) => format!(
+            r#"<p style="margin:14px 0 0;font-size:12px;color:#5a5852;">Reply directly to this email to answer <strong>{}</strong> (<code>Reply-To</code> is set automatically).</p>"#,
+            esc(email)
+        ),
+        None => String::new(),
+    };
+
+    let submitted_at = chrono::Utc::now().format("%Y-%m-%d %H:%M UTC").to_string();
+    let body_html = format!(
+        r#"<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:620px;margin:0 auto;background:#fbf8f2;border:1px solid #d6cfc2;color:#16171a;">
+            <div style="padding:20px 24px;border-bottom:2px solid #16171a;background:#f3eee4;">
+                <div style="font-family:monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#a8401b;">{site} &middot; Form Lead #{entry_id} &middot; {submitted_at}</div>
+                <h2 style="margin:6px 0 0;font-size:21px;font-weight:500;color:#16171a;">{title}{score_pill}</h2>
+            </div>
+            <div style="padding:20px 24px;">
+                <table style="width:100%;border-collapse:collapse;border-top:1px solid #16171a;">
+                    <tbody>{rows}</tbody>
+                </table>
+                {attachments_html}
+                {attribution_html}
+                <div style="margin-top:22px;padding-top:16px;border-top:1px solid #d6cfc2;">
+                    <a href="{vault_url}" style="display:inline-block;background:#a8401b;color:#ffffff;font-weight:600;text-decoration:none;padding:10px 18px;font-size:13px;">Open Entry in Lead Vault &rarr;</a>
+                    {reply_hint}
+                </div>
+            </div>
+        </div>"#,
+        site = esc(site_title),
+        entry_id = entry_id,
+        submitted_at = esc(&submitted_at),
+        title = esc(&form_rec.title),
+        score_pill = score_pill_html,
+        rows = summary_rows.join(""),
+        attachments_html = attachments_html,
+        attribution_html = attribution_html,
+        vault_url = esc(&vault_url),
+        reply_hint = reply_hint_html,
+    );
+
+    let mut body_text = format!(
+        "{site_title} — New submission for {} (#{entry_id})\n",
+        form_rec.title
+    );
+    if let Some(score) = lead_score {
+        body_text.push_str(&format!("Lead Score: {score}/10\n"));
+    }
+    body_text.push_str("----------------------------------------\n");
+    body_text.push_str(&text_lines.join("\n"));
+    if !attachments_text.is_empty() {
+        body_text.push_str("\n\nAttachments (Lead Vault):\n");
+        body_text.push_str(&attachments_text.join("\n"));
+    }
+    if !attr_text.is_empty() {
+        body_text.push_str("\n\nAttribution:\n");
+        body_text.push_str(&attr_text.join("\n"));
+    }
+    body_text.push_str(&format!("\n\nOpen in Lead Vault: {vault_url}\n"));
+
+    (body_html, body_text)
+}
+
 pub(crate) async fn deliver_form_submission_notifications(
     db: &Database,
     form_rec: &DaypressForm,
@@ -601,6 +940,24 @@ pub(crate) async fn deliver_form_submission_notifications(
     source_url: &str,
 ) -> (String, String, String) {
     let settings: FormSettings = serde_json::from_str(&form_rec.settings_json).unwrap_or_default();
+    let form_fields: Vec<FormFieldSchema> =
+        serde_json::from_str(&form_rec.schema_json).unwrap_or_default();
+    let site_settings = db.get_settings().unwrap_or_default();
+    let base_url = crate::password_reset::site_base_url(db);
+
+    // Load persisted lead_score & attribution_json (fallback to computing from data_map)
+    let crm_info = db.get_form_entry_crm_info(entry_id).ok().flatten();
+    let lead_score = crm_info
+        .as_ref()
+        .and_then(|i| i.lead_score)
+        .or_else(|| compute_lead_score(&form_fields, &settings, data_map));
+    let attribution_map: serde_json::Map<String, Value> = crm_info
+        .as_ref()
+        .and_then(|i| serde_json::from_str::<serde_json::Map<String, Value>>(&i.attribution_json).ok())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| extract_attribution_map(data_map, source_url, ""));
+
+    let submitter_reply_to = detect_submitter_reply_to(&form_fields, &settings, data_map);
 
     // 1. Collect target admin recipients (default + matching conditional routes)
     let mut recipients: Vec<String> = Vec::new();
@@ -639,45 +996,18 @@ pub(crate) async fn deliver_form_submission_notifications(
         let subject =
             interpolate_merge_tags(subj_tpl, data_map, &form_rec.title, entry_id, source_url);
 
-        let mut summary_rows = Vec::new();
-        let mut text_lines = Vec::new();
-        for (k, v) in data_map {
-            if k.starts_with("_np_") || k.starts_with("_dp_") {
-                continue;
-            }
-            let val_str = v
-                .as_str()
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| v.to_string());
-            summary_rows.push(format!(
-                "<tr><td style=\"padding:8px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;color:#111827;\">{}</td><td style=\"padding:8px 12px;border-bottom:1px solid #e5e7eb;color:#374151;\">{}</td></tr>",
-                crate::templates::utils::escape_html(k),
-                crate::templates::utils::escape_html(&val_str)
-            ));
-            text_lines.push(format!("{}: {}", k, val_str));
-        }
-        if !attachments.is_empty() {
-            let att_names: Vec<String> = attachments
-                .iter()
-                .map(|a| format!("{} ({} B)", a.filename, a.size_bytes))
-                .collect();
-            summary_rows.push(format!(
-                "<tr><td style=\"padding:8px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;color:#111827;\">Attachments</td><td style=\"padding:8px 12px;border-bottom:1px solid #e5e7eb;color:#374151;\">{}</td></tr>",
-                crate::templates::utils::escape_html(&att_names.join(", "))
-            ));
-        }
-
-        let body_html = format!(
-            "<div style=\"font-family:sans-serif;max-width:600px;\"><h3 style=\"margin-bottom:12px;\">New submission for {} (#{})</h3><table style=\"width:100%;border-collapse:collapse;border:1px solid #e5e7eb;\"><tbody>{}</tbody></table></div>",
-            crate::templates::utils::escape_html(&form_rec.title),
+        let (body_html, body_text) = build_form_notification_email_bodies(
+            &site_settings.title,
+            &base_url,
+            form_rec,
+            &form_fields,
             entry_id,
-            summary_rows.join("")
-        );
-        let body_text = format!(
-            "New submission for {} (#{}):\n{}",
-            form_rec.title,
-            entry_id,
-            text_lines.join("\n")
+            data_map,
+            attachments,
+            source_url,
+            lead_score,
+            &attribution_map,
+            submitter_reply_to.as_deref(),
         );
 
         email_status = "sent".to_string();
@@ -687,10 +1017,34 @@ pub(crate) async fn deliver_form_submission_notifications(
                 subject: subject.clone(),
                 body_html: body_html.clone(),
                 body_text: body_text.clone(),
+                reply_to: submitter_reply_to.clone(),
+                from_email: None,
+                from_name: None,
+                category: Some("form_notification".to_string()),
+                related_entry_id: Some(entry_id),
             };
-            if let Err(e) = crate::email::send_transactional_email(db, &msg).await {
-                email_status = "failed".to_string();
-                email_error = e.to_string();
+            match crate::email::enqueue_and_dispatch_email(db, &msg).await {
+                Ok(outcome) if outcome.success => {
+                    if outcome.status == "logged_only" && email_status == "sent" {
+                        email_status = "logged_only".to_string();
+                    } else if outcome.status == "intercepted" && email_status == "sent" {
+                        email_status = "intercepted".to_string();
+                    }
+                }
+                Ok(outcome) if outcome.status == "retrying" => {
+                    email_status = "queued".to_string();
+                    email_error = outcome.error.unwrap_or_default();
+                }
+                Ok(outcome) => {
+                    email_status = "failed".to_string();
+                    email_error = outcome
+                        .error
+                        .unwrap_or_else(|| "Email delivery failed".to_string());
+                }
+                Err(e) => {
+                    email_status = "failed".to_string();
+                    email_error = e.to_string();
+                }
             }
         }
     }
@@ -708,7 +1062,7 @@ pub(crate) async fn deliver_form_submission_notifications(
             .and_then(|v| v.as_str())
             .map(str::trim)
             .unwrap_or("");
-        if user_email.contains('@') {
+        if crate::email::is_valid_single_email(user_email) {
             let subj_tpl = if settings.auto_responder_subject.trim().is_empty() {
                 "We received your message — {{form_title}}"
             } else {
@@ -724,19 +1078,54 @@ pub(crate) async fn deliver_form_submission_notifications(
             let auto_text =
                 interpolate_merge_tags(body_tpl, data_map, &form_rec.title, entry_id, source_url);
             let auto_html = format!(
-                "<div style=\"font-family:sans-serif;line-height:1.6;color:#1f2937;\">{}</div>",
+                r#"<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:580px;margin:0 auto;padding:24px;background:#fbf8f2;border:1px solid #d6cfc2;line-height:1.65;color:#16171a;">
+                    <div style="font-family:monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#a8401b;margin-bottom:10px;">{}</div>
+                    <div>{}</div>
+                </div>"#,
+                crate::templates::utils::escape_html(&site_settings.title),
                 crate::templates::utils::escape_html(&auto_text).replace('\n', "<br/>")
             );
+            let auto_reply_to = if crate::email::is_valid_single_email(&site_settings.email) {
+                Some(site_settings.email.trim().to_string())
+            } else {
+                None
+            };
             let auto_msg = crate::email::EmailMessage {
                 to: user_email.to_string(),
                 subject: auto_subj,
                 body_html: auto_html,
                 body_text: auto_text,
+                reply_to: auto_reply_to,
+                from_email: None,
+                from_name: None,
+                category: Some("form_autoresponder".to_string()),
+                related_entry_id: Some(entry_id),
             };
-            match crate::email::send_transactional_email(db, &auto_msg).await {
-                Ok(_) => {
+            match crate::email::enqueue_and_dispatch_email(db, &auto_msg).await {
+                Ok(outcome) if outcome.success => {
                     if email_status == "disabled" {
-                        email_status = "sent".to_string();
+                        email_status = match outcome.status.as_str() {
+                            "logged_only" => "logged_only".to_string(),
+                            "intercepted" => "intercepted".to_string(),
+                            _ => "sent".to_string(),
+                        };
+                    }
+                }
+                Ok(outcome) if outcome.status == "retrying" => {
+                    if email_status == "disabled" || email_status == "sent" {
+                        email_status = "queued".to_string();
+                    }
+                    if email_error.is_empty() {
+                        email_error = outcome.error.unwrap_or_default();
+                    }
+                }
+                Ok(outcome) => {
+                    email_status = "failed".to_string();
+                    if email_error.is_empty() {
+                        email_error = format!(
+                            "Auto-responder failed: {}",
+                            outcome.error.unwrap_or_else(|| "delivery failed".to_string())
+                        );
                     }
                 }
                 Err(e) => {
@@ -1358,6 +1747,322 @@ pub(crate) async fn submit_form_handler(
         "adflow_lead_label": form_settings.adflow_lead_label,
     }))
     .into_response())
+}
+
+fn redacted_form_response(
+    form: &DaypressForm,
+    entry_count: i64,
+    placements: &[FormPlacement],
+) -> Value {
+    let fields: Vec<FormFieldSchema> = serde_json::from_str(&form.schema_json).unwrap_or_default();
+    let mut settings: FormSettings = serde_json::from_str(&form.settings_json).unwrap_or_default();
+    settings.captcha_secret_key.clear();
+    serde_json::json!({
+        "id": form.id,
+        "title": form.title,
+        "shortcode": format!("[daypress_form id=\"{}\"]", form.id),
+        "admin_edit_url": format!("/d-admin/forms/edit?id={}", form.id),
+        "field_count": fields.len(),
+        "entry_count": entry_count,
+        "fields": fields,
+        "settings": settings,
+        "placements": placements,
+        "created_at": form.created_at,
+        "updated_at": form.updated_at,
+    })
+}
+
+pub(crate) async fn list_forms_v1_handler(
+    _admin: AdminUser,
+    State(db): State<Database>,
+) -> Result<Json<Value>, AppError> {
+    let forms = db.list_forms()?;
+    let placements = db.list_form_placements().unwrap_or_default();
+    let items: Vec<Value> = forms
+        .iter()
+        .map(|(f, cnt)| {
+            let p = placements.get(&f.id).map(Vec::as_slice).unwrap_or(&[]);
+            redacted_form_response(f, *cnt, p)
+        })
+        .collect();
+    Ok(Json(Value::Array(items)))
+}
+
+pub(crate) async fn get_form_v1_handler(
+    _admin: AdminUser,
+    State(db): State<Database>,
+    AxPath(id): AxPath<i64>,
+) -> Result<Json<Value>, AppError> {
+    let Some(form) = db.get_form(id)? else {
+        return Err(AppError::NotFound(format!("Form #{id} not found")));
+    };
+    let forms = db.list_forms().unwrap_or_default();
+    let entry_count = forms
+        .iter()
+        .find(|(f, _)| f.id == id)
+        .map(|(_, c)| *c)
+        .unwrap_or(0);
+    let placements = db.list_form_placements().unwrap_or_default();
+    let p = placements.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+    Ok(Json(redacted_form_response(&form, entry_count, p)))
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct FormUpsertV1Payload {
+    pub title: Option<String>,
+    pub preset: Option<String>,
+    pub fields: Option<Vec<FormFieldSchema>>,
+    pub settings: Option<Value>,
+    pub attach_to_post_id: Option<i64>,
+    pub attach_position: Option<String>,
+    pub attach_heading: Option<String>,
+}
+
+pub(crate) fn merge_form_settings_json(
+    existing: &FormSettings,
+    incoming: &Value,
+) -> Result<FormSettings, String> {
+    let inc_obj = incoming
+        .as_object()
+        .ok_or_else(|| "settings must be a JSON object".to_string())?;
+    let mut base =
+        serde_json::to_value(existing).unwrap_or_else(|_| Value::Object(Default::default()));
+    if let Some(base_obj) = base.as_object_mut() {
+        for (k, v) in inc_obj {
+            // Normalize FormSettings serde aliases so merging never triggers duplicate-field errors.
+            let canonical_key = match k.as_str() {
+                "enable_autoresponder" => "auto_responder_enabled",
+                "autoresponder_email_field" => "auto_responder_email_field",
+                "autoresponder_subject" => "auto_responder_subject",
+                "autoresponder_body" => "auto_responder_body",
+                other => other,
+            };
+            base_obj.insert(canonical_key.to_string(), v.clone());
+        }
+    }
+    serde_json::from_value(base).map_err(|e| format!("Invalid form settings: {e}"))
+}
+
+pub(crate) async fn create_form_v1_handler(
+    _admin: AdminUser,
+    State(db): State<Database>,
+    Json(payload): Json<FormUpsertV1Payload>,
+) -> Result<Json<Value>, AppError> {
+    if let Some(pid) = payload.attach_to_post_id {
+        let Some(target) = db.get_post_by_id(pid)? else {
+            return Err(AppError::NotFound(format!("Target post #{pid} not found")));
+        };
+        if target.status == "trash"
+            || matches!(
+                target.post_type.as_str(),
+                "revision" | "attachment" | "nav_menu_item"
+            )
+        {
+            return Err(AppError::BadRequest(format!(
+                "Cannot attach form to {} #{} (status: {})",
+                target.post_type, pid, target.status
+            )));
+        }
+    }
+
+    let (preset_title, preset_fields, preset_settings) = match payload.preset.as_deref() {
+        Some(p) if !p.trim().is_empty() => {
+            crate::adapters::database::plugins_seo::starter_form_preset(p)
+        }
+        _ => (String::new(), Vec::new(), FormSettings::default()),
+    };
+    let title = payload
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or_else(|| (!preset_title.is_empty()).then_some(preset_title))
+        .unwrap_or_else(|| "Contact Form".to_string());
+    let fields = payload.fields.unwrap_or(preset_fields);
+    let mut settings = match payload.settings.as_ref() {
+        Some(v) => merge_form_settings_json(&preset_settings, v).map_err(AppError::BadRequest)?,
+        None => preset_settings,
+    };
+    let submitted_cap_secret = settings.captcha_secret_key.trim().to_string();
+    settings.captcha_secret_key.clear();
+
+    let id = db
+        .save_form_record(&CreateFormRequest {
+            id: None,
+            title,
+            fields,
+            settings,
+        })
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    if !submitted_cap_secret.is_empty() {
+        let _ = db.set_secret(
+            &format!("captcha_secret_key:form:{id}"),
+            &submitted_cap_secret,
+        );
+    }
+
+    let attached = if let Some(pid) = payload.attach_to_post_id {
+        match db.attach_form_to_post(
+            id,
+            pid,
+            payload.attach_position.as_deref().unwrap_or("append"),
+            payload.attach_heading.as_deref(),
+        ) {
+            Ok(pl) => Some(pl),
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                return Err(AppError::NotFound(format!("Target post #{pid} not found")));
+            }
+            Err(e) => return Err(AppError::Internal(e.to_string())),
+        }
+    } else {
+        None
+    };
+
+    let form = db.get_form(id)?;
+    let placements = db.list_form_placements().unwrap_or_default();
+    let p = placements.get(&id).map(Vec::as_slice).unwrap_or(&[]);
+    Ok(Json(serde_json::json!({
+        "status": "created",
+        "id": id,
+        "shortcode": format!("[daypress_form id=\"{id}\"]"),
+        "admin_edit_url": format!("/d-admin/forms/edit?id={id}"),
+        "attached_to": attached,
+        "form": form.as_ref().map(|f| redacted_form_response(f, 0, p)),
+    })))
+}
+
+pub(crate) async fn update_form_v1_handler(
+    _admin: AdminUser,
+    State(db): State<Database>,
+    AxPath(id): AxPath<i64>,
+    Json(payload): Json<FormUpsertV1Payload>,
+) -> Result<Json<Value>, AppError> {
+    let Some(existing) = db.get_form(id)? else {
+        return Err(AppError::NotFound(format!("Form #{id} not found")));
+    };
+    if let Some(pid) = payload.attach_to_post_id {
+        let Some(target) = db.get_post_by_id(pid)? else {
+            return Err(AppError::NotFound(format!("Target post #{pid} not found")));
+        };
+        if target.status == "trash"
+            || matches!(
+                target.post_type.as_str(),
+                "revision" | "attachment" | "nav_menu_item"
+            )
+        {
+            return Err(AppError::BadRequest(format!(
+                "Cannot attach form to {} #{} (status: {})",
+                target.post_type, pid, target.status
+            )));
+        }
+    }
+    let title = payload
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .unwrap_or(existing.title);
+    let fields = payload
+        .fields
+        .unwrap_or_else(|| serde_json::from_str(&existing.schema_json).unwrap_or_default());
+    let prev_settings: FormSettings =
+        serde_json::from_str(&existing.settings_json).unwrap_or_default();
+    let mut settings = match payload.settings.as_ref() {
+        Some(v) => merge_form_settings_json(&prev_settings, v).map_err(AppError::BadRequest)?,
+        None => prev_settings,
+    };
+    let submitted_cap_secret = settings.captcha_secret_key.trim().to_string();
+    settings.captcha_secret_key.clear();
+
+    let saved_id = db
+        .save_form_record(&CreateFormRequest {
+            id: Some(id),
+            title,
+            fields,
+            settings,
+        })
+        .map_err(|e| AppError::BadRequest(e.to_string()))?;
+    if !submitted_cap_secret.is_empty() {
+        let _ = db.set_secret(
+            &format!("captcha_secret_key:form:{saved_id}"),
+            &submitted_cap_secret,
+        );
+    }
+    let attached = if let Some(pid) = payload.attach_to_post_id {
+        match db.attach_form_to_post(
+            saved_id,
+            pid,
+            payload.attach_position.as_deref().unwrap_or("append"),
+            payload.attach_heading.as_deref(),
+        ) {
+            Ok(pl) => Some(pl),
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                return Err(AppError::NotFound(format!("Target post #{pid} not found")));
+            }
+            Err(e) => return Err(AppError::Internal(e.to_string())),
+        }
+    } else {
+        None
+    };
+    let updated = db.get_form(saved_id)?;
+    let entry_count = db
+        .list_forms()
+        .unwrap_or_default()
+        .iter()
+        .find(|(f, _)| f.id == saved_id)
+        .map(|(_, c)| *c)
+        .unwrap_or(0);
+    let placements = db.list_form_placements().unwrap_or_default();
+    let p = placements.get(&saved_id).map(Vec::as_slice).unwrap_or(&[]);
+    Ok(Json(serde_json::json!({
+        "status": "updated",
+        "id": saved_id,
+        "attached_to": attached,
+        "form": updated.as_ref().map(|f| redacted_form_response(f, entry_count, p)),
+    })))
+}
+
+pub(crate) async fn delete_form_v1_handler(
+    _admin: AdminUser,
+    State(db): State<Database>,
+    AxPath(id): AxPath<i64>,
+) -> Result<Json<Value>, AppError> {
+    let deleted = db.delete_form(id)?;
+    if !deleted {
+        return Err(AppError::NotFound(format!("Form #{id} not found")));
+    }
+    Ok(Json(serde_json::json!({ "status": "deleted", "id": id })))
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct AttachFormV1Payload {
+    pub post_id: i64,
+    #[serde(default)]
+    pub position: Option<String>,
+    #[serde(default)]
+    pub heading: Option<String>,
+}
+
+pub(crate) async fn attach_form_v1_handler(
+    _admin: AdminUser,
+    State(db): State<Database>,
+    AxPath(id): AxPath<i64>,
+    Json(payload): Json<AttachFormV1Payload>,
+) -> Result<Json<Value>, AppError> {
+    let pos = payload.position.as_deref().unwrap_or("append");
+    match db.attach_form_to_post(id, payload.post_id, pos, payload.heading.as_deref()) {
+        Ok(placement) => Ok(Json(serde_json::json!({
+            "status": "attached",
+            "form_id": id,
+            "placement": placement,
+        }))),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Err(AppError::NotFound(
+            "Form or target post not found".to_string(),
+        )),
+        Err(e) => Err(AppError::Internal(e.to_string())),
+    }
 }
 
 #[cfg(test)]

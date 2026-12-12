@@ -221,8 +221,8 @@ pub fn t<'a>(locale_or_code: &str, key: &'a str) -> &'a str {
         ("fr", "nav.plugins") => "Extensions",
         ("es", "nav.plugins") => "Plugins",
 
-        ("en", "nav.forms") => "Forms Studio",
-        ("de", "nav.forms") => "Formular-Studio",
+        ("en", "nav.forms") => "Forms",
+        ("de", "nav.forms") => "Formulare",
         ("nl", "nav.forms") => "Formulieren",
         ("fr", "nav.forms") => "Formulaires",
         ("es", "nav.forms") => "Formularios",

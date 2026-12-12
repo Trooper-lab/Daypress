@@ -7,26 +7,161 @@ use crate::templates;
 use axum::{
     extract::{Form, Path as AxPath, Query, State},
     http::{header, HeaderMap, StatusCode},
-    response::{Html, IntoResponse},
+    response::{Html, IntoResponse, Redirect, Response},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
+
+fn deserialize_empty_as_none_i64<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let opt = Option::<String>::deserialize(deserializer)?;
+    match opt {
+        None => Ok(None),
+        Some(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                trimmed
+                    .parse::<i64>()
+                    .map(Some)
+                    .map_err(serde::de::Error::custom)
+            }
+        }
+    }
+}
 
 #[derive(Debug, Deserialize, Default)]
 pub struct FormsQueryParams {
+    #[serde(default, deserialize_with = "deserialize_empty_as_none_i64")]
+    pub id: Option<i64>,
+    #[serde(default, deserialize_with = "deserialize_empty_as_none_i64")]
     pub form_id: Option<i64>,
     pub status: Option<String>,
     pub s: Option<String>,
+    pub template: Option<String>,
+    pub view: Option<String>,
 }
 
 pub async fn handle_admin_forms(
     State(db): State<Database>,
     Query(params): Query<FormsQueryParams>,
+) -> Response {
+    if params.view.as_deref() == Some("entries") {
+        return handle_admin_form_entries(State(db), Query(params))
+            .await
+            .into_response();
+    }
+    if params.form_id.or(params.id).is_some() {
+        return handle_admin_form_edit(State(db), Query(params)).await;
+    }
+    let settings = db.get_settings().unwrap_or_default();
+    let forms = db.list_forms().unwrap_or_default();
+    let unread_counts = db.list_form_unread_counts().unwrap_or_default();
+    let placements = db.list_form_placements().unwrap_or_default();
+    let attach_targets = db.list_form_attach_targets().unwrap_or_default();
+    let failed_emails = db.count_failed_form_emails().unwrap_or(0);
+    Html(templates::render_forms_overview(
+        &settings,
+        &forms,
+        &unread_counts,
+        &placements,
+        &attach_targets,
+        failed_emails,
+    ))
+    .into_response()
+}
+
+pub async fn handle_admin_form_new(
+    State(db): State<Database>,
+    Query(params): Query<FormsQueryParams>,
+) -> Html<String> {
+    let settings = db.get_settings().unwrap_or_default();
+    let preset_key = params.template.as_deref().unwrap_or("contact");
+    let (preset_title, preset_fields, preset_settings) =
+        crate::adapters::database::plugins_seo::starter_form_preset(preset_key);
+    let attach_targets = db.list_form_attach_targets().unwrap_or_default();
+    let crm_summary = db.get_crm_sync_queue_summary().unwrap_or_default();
+    let crm_jobs = db.list_crm_sync_jobs(None, None, 100).unwrap_or_default();
+    let secret_meta = db.list_secret_metadata().unwrap_or_default();
+    let email_status = crate::email::get_email_status(&db);
+    Html(templates::render_form_builder(
+        &settings,
+        None,
+        Some(&preset_title),
+        Some(&preset_fields),
+        Some(&preset_settings),
+        0,
+        &[],
+        &attach_targets,
+        &crm_jobs,
+        &crm_summary,
+        &secret_meta,
+        Some(&email_status),
+        true,
+    ))
+}
+
+pub async fn handle_admin_form_edit(
+    State(db): State<Database>,
+    Query(params): Query<FormsQueryParams>,
+) -> Response {
+    let settings = db.get_settings().unwrap_or_default();
+    let forms = db.list_forms().unwrap_or_default();
+    let target_id = params.id.or(params.form_id);
+    let matched = match target_id {
+        Some(fid) => {
+            let found = forms.iter().find(|(f, _)| f.id == fid);
+            if found.is_none() {
+                return Redirect::to("/d-admin/forms").into_response();
+            }
+            found
+        }
+        None => forms.first(),
+    };
+    let (form_ref, entry_count) = match matched {
+        Some((f, c)) => (Some(f), *c),
+        None => (None, 0),
+    };
+    let all_placements = db.list_form_placements().unwrap_or_default();
+    let form_placements = form_ref
+        .and_then(|f| all_placements.get(&f.id))
+        .cloned()
+        .unwrap_or_default();
+    let attach_targets = db.list_form_attach_targets().unwrap_or_default();
+    let crm_summary = db.get_crm_sync_queue_summary().unwrap_or_default();
+    let crm_jobs = db.list_crm_sync_jobs(None, None, 100).unwrap_or_default();
+    let secret_meta = db.list_secret_metadata().unwrap_or_default();
+    let email_status = crate::email::get_email_status(&db);
+    Html(templates::render_form_builder(
+        &settings,
+        form_ref,
+        None,
+        None,
+        None,
+        entry_count,
+        &form_placements,
+        &attach_targets,
+        &crm_jobs,
+        &crm_summary,
+        &secret_meta,
+        Some(&email_status),
+        form_ref.is_none(),
+    ))
+    .into_response()
+}
+
+pub async fn handle_admin_form_entries(
+    State(db): State<Database>,
+    Query(params): Query<FormsQueryParams>,
 ) -> Html<String> {
     let settings = db.get_settings().unwrap_or_default();
     let forms = db.list_forms().unwrap_or_default();
+    let target_form_id = params.form_id.or(params.id);
     let entries = db
         .list_form_entries_filtered(
-            params.form_id,
+            target_form_id,
             params.status.as_deref(),
             params.s.as_deref(),
             300,
@@ -40,19 +175,46 @@ pub async fn handle_admin_forms(
             entry_crm_map.insert(e.id, info);
         }
     }
-    let secret_meta = db.list_secret_metadata().unwrap_or_default();
-    Html(templates::render_forms_view_with_crm(
+    Html(templates::render_form_entries_view(
         &settings,
         &forms,
         &entries,
-        params.form_id,
+        target_form_id,
         params.status.as_deref().unwrap_or("all"),
         params.s.as_deref().unwrap_or(""),
         &entry_crm_map,
         &crm_jobs,
         &crm_summary,
-        &secret_meta,
     ))
+}
+
+pub async fn handle_api_forms_list(State(db): State<Database>) -> impl IntoResponse {
+    let forms = db.list_forms().unwrap_or_default();
+    let placements = db.list_form_placements().unwrap_or_default();
+    let items: Vec<serde_json::Value> = forms
+        .into_iter()
+        .map(|(f, entry_count)| {
+            let fields: Vec<models::FormFieldSchema> =
+                serde_json::from_str(&f.schema_json).unwrap_or_default();
+            let fsettings: models::FormSettings =
+                serde_json::from_str(&f.settings_json).unwrap_or_default();
+            let form_places = placements.get(&f.id).cloned().unwrap_or_default();
+            serde_json::json!({
+                "id": f.id,
+                "title": f.title,
+                "field_count": fields.len(),
+                "entry_count": entry_count,
+                "submit_label": fsettings.submit_label,
+                "shortcode": format!("[daypress_form id=\"{}\"]", f.id),
+                "edit_url": format!("/d-admin/forms/edit?id={}", f.id),
+                "placements": form_places
+            })
+        })
+        .collect();
+    (
+        StatusCode::OK,
+        axum::Json(serde_json::json!({ "forms": items })),
+    )
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -60,6 +222,8 @@ pub struct FormsActionPayload {
     pub action: Option<String>,
     pub id: Option<i64>,
     pub ids: Option<Vec<i64>>,
+    pub post_id: Option<i64>,
+    pub position: Option<String>,
     pub status: Option<String>,
     pub is_starred: Option<bool>,
     pub title: Option<String>,
@@ -74,6 +238,141 @@ pub async fn handle_api_forms(
 ) -> impl IntoResponse {
     let action = payload.action.as_deref().unwrap_or("save_form");
     match action {
+        "duplicate_form" => {
+            let Some(id) = payload.id else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    axum::Json(serde_json::json!({ "error": "Missing form id" })),
+                )
+                    .into_response();
+            };
+            match db.duplicate_form_record(id) {
+                Ok(Some(new_id)) => (
+                    StatusCode::OK,
+                    axum::Json(serde_json::json!({ "success": true, "form": new_id })),
+                )
+                    .into_response(),
+                Ok(None) => (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(serde_json::json!({ "error": "Form not found" })),
+                )
+                    .into_response(),
+                Err(e) => crate::adapters::web::internal_json_error("Duplicate form failed", e),
+            }
+        }
+        "bulk_forms" => {
+            let ids = payload.ids.unwrap_or_default();
+            let op = payload.status.as_deref().unwrap_or("");
+            for fid in ids {
+                match op {
+                    "delete" => {
+                        let _ = db.delete_form(fid);
+                    }
+                    "duplicate" => {
+                        let _ = db.duplicate_form_record(fid);
+                    }
+                    _ => {}
+                }
+            }
+            (
+                StatusCode::OK,
+                axum::Json(serde_json::json!({ "success": true })),
+            )
+                .into_response()
+        }
+        "attach_to_post" => {
+            let (Some(form_id), Some(post_id)) = (payload.id, payload.post_id) else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    axum::Json(
+                        serde_json::json!({ "error": "Both form id and post_id are required" }),
+                    ),
+                )
+                    .into_response();
+            };
+            let pos = payload.position.as_deref().unwrap_or("append");
+            match db.attach_form_to_post(form_id, post_id, pos, payload.title.as_deref()) {
+                Ok(placement) => (
+                    StatusCode::OK,
+                    axum::Json(serde_json::json!({ "success": true, "placement": placement })),
+                )
+                    .into_response(),
+                Err(rusqlite::Error::QueryReturnedNoRows) => (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(serde_json::json!({ "error": "Form or target page not found" })),
+                )
+                    .into_response(),
+                Err(e) => crate::adapters::web::internal_json_error("Attach form failed", e),
+            }
+        }
+        "create_page_with_form" => {
+            let Some(form_id) = payload.id else {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    axum::Json(serde_json::json!({ "error": "Missing form id" })),
+                )
+                    .into_response();
+            };
+            let Some(form) = db.get_form(form_id).ok().flatten() else {
+                return (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(serde_json::json!({ "error": "Form not found" })),
+                )
+                    .into_response();
+            };
+            let page_title = payload
+                .title
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&form.title)
+                .to_string();
+            let page_status = match payload.status.as_deref().unwrap_or("publish") {
+                "draft" => "draft",
+                _ => "publish",
+            };
+            let content = format!(
+                "<!-- wp:shortcode -->\n[daypress_form id=\"{form_id}\"]\n<!-- /wp:shortcode -->"
+            );
+            let req = models::CreatePostRequest {
+                title: page_title,
+                content,
+                status: page_status.to_string(),
+                post_type: "page".to_string(),
+                ..Default::default()
+            };
+            match db.create_post(&req) {
+                Ok(created) => {
+                    let _ = db.toggle_plugin_status("daypress-forms", Some(true));
+                    let placement = models::FormPlacement {
+                        target_type: "page".to_string(),
+                        target_id: created.id,
+                        title: created.title.rendered.clone(),
+                        slug: created.slug.clone(),
+                        status: created.status.clone(),
+                        editor_mode: "blocks".to_string(),
+                        placement_kind: "shortcode".to_string(),
+                        edit_url: format!(
+                            "/d-admin/post?post={}&action=edit&post_type=page",
+                            created.id
+                        ),
+                        view_url: format!("/{}/", created.slug),
+                    };
+                    (
+                        StatusCode::OK,
+                        axum::Json(serde_json::json!({
+                            "success": true,
+                            "post_id": created.id,
+                            "placement": placement
+                        })),
+                    )
+                        .into_response()
+                }
+                Err(e) => {
+                    crate::adapters::web::internal_json_error("Create page with form failed", e)
+                }
+            }
+        }
         "delete_form" => {
             if let Some(id) = payload.id {
                 let _ = db.delete_form(id);
@@ -190,7 +489,7 @@ pub async fn handle_api_forms(
             (
                 StatusCode::OK,
                 axum::Json(serde_json::json!({
-                    "success": email_status == "sent",
+                    "success": matches!(email_status.as_str(), "sent" | "intercepted" | "logged_only" | "queued"),
                     "entry_id": entry_id,
                     "email_status": email_status,
                     "email_error": email_error,
@@ -199,7 +498,7 @@ pub async fn handle_api_forms(
             )
                 .into_response()
         }
-        _ => {
+        "save_form" => {
             let mut form_settings = payload.settings.unwrap_or_default();
             let submitted_cap_secret = form_settings.captcha_secret_key.trim().to_string();
             form_settings.captcha_secret_key.clear();
@@ -246,6 +545,13 @@ pub async fn handle_api_forms(
                 Err(e) => crate::adapters::web::internal_json_error("Save form failed", e),
             }
         }
+        other => (
+            StatusCode::BAD_REQUEST,
+            axum::Json(
+                serde_json::json!({ "error": format!("Unsupported forms action: {other}") }),
+            ),
+        )
+            .into_response(),
     }
 }
 

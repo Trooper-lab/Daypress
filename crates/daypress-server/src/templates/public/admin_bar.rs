@@ -564,7 +564,7 @@ pub fn render_admin_bar(
                                     <li><a class="ab-item" href="/d-admin/media-new">Media</a></li>
                                     <li><a class="ab-item" href="/d-admin/post-new?post_type=page">Page</a></li>
                                     {cpt_new_items}
-                                    <li><a class="ab-item" href="/d-admin/forms">Form</a></li>
+                                    <li><a class="ab-item" href="/d-admin/forms/new">Form</a></li>
                                     <li><a class="ab-item" href="/d-admin/user-new">User</a></li>
                                 </ul>
                             </div>
@@ -669,7 +669,9 @@ pub fn render_admin_bar(
                     ['Popups & Bars', '/d-admin/popups'],
                     ['Menus', '/d-admin/nav-menus'],
                     ['Customize', '/d-admin/customize'],
-                    ['Forms Studio', '/d-admin/forms'],
+                    ['Forms', '/d-admin/forms'],
+                    ['Add New Form', '/d-admin/forms/new'],
+                    ['Form Entries', '/d-admin/forms/entries'],
                     ['Analytics', '/d-admin/analytics'],
                     ['Comments', '/d-admin/edit-comments'],
                     ['Users', '/d-admin/users'],

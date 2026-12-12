@@ -501,7 +501,7 @@ pub async fn handle_admin_marketing(State(db): State<Database>) -> Html<String> 
             r#"<tr>
                 <td><strong>{title}</strong> <span style="font-family:var(--font-mono);font-size:11px;color:var(--text-muted);">[daypress_form id="{id}"]</span></td>
                 <td style="font-family:var(--font-mono);"><strong>{count}</strong> entries</td>
-                <td style="text-align:right;"><a href="/d-admin/forms?form_id={id}" class="btn" style="padding:4px 10px;font-size:11px;">View Vault &rarr;</a></td>
+                <td style="text-align:right;"><a href="/d-admin/forms/entries?form_id={id}" class="btn" style="padding:4px 10px;font-size:11px;">Entries &rarr;</a></td>
             </tr>"#,
             id = f.id,
             title = templates::escape_html(&f.title),
