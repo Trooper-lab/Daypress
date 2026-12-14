@@ -1609,10 +1609,6 @@ pub fn render_public_form_html_with_instance(
                             var payload = await res.json().catch(function() {{ return {{}}; }});
                             if (res.ok) {{
                                 var txId = payload.dp_lead ? String(payload.dp_lead) : (payload.entry_id ? ('dp_entry_' + String(payload.entry_id)) : ('dp_' + String(Date.now())));
-                                if (payload.dp_lead) {{
-                                    try {{ sessionStorage.setItem('form_submitted', String(payload.dp_lead)); }} catch(_) {{}}
-                                }}
-                                try {{ sessionStorage.setItem('dp_conv_fired_' + txId, '1'); sessionStorage.setItem('dp_last_conv_tx', txId); }} catch(_) {{}}
                                 var evName = payload.conversion_event || cfg.conversion_event_name || 'generate_lead';
                                 var sendTo = payload.gtag_send_to || cfg.gtag_send_to || '';
                                 var fbqEv = payload.fbq_event_name || cfg.fbq_event_name || '';
@@ -1621,11 +1617,27 @@ pub fn render_public_form_html_with_instance(
                                 if (redir && payload.dp_lead && redir.indexOf('dp_lead=') === -1) {{
                                     redir += (redir.indexOf('?') === -1 ? '?' : '&') + 'dp_lead=' + encodeURIComponent(payload.dp_lead);
                                 }}
+                                var redirPath = '';
+                                if (redir) {{
+                                    try {{ redirPath = new URL(redir, window.location.origin).pathname.replace(/\/+$/, ''); }} catch(_) {{ redirPath = redir.split('?')[0].split('#')[0].replace(/\/+$/, ''); }}
+                                }}
+                                if (payload.dp_lead) {{
+                                    try {{ sessionStorage.setItem('form_submitted', String(payload.dp_lead)); }} catch(_) {{}}
+                                }}
+                                try {{
+                                    sessionStorage.setItem('dp_conv_fired_' + txId, '1');
+                                    sessionStorage.setItem('dp_last_conv_tx', txId);
+                                    sessionStorage.setItem('dp_last_conv_redir', redirPath);
+                                }} catch(_) {{}}
                                 var didRedirect = false;
                                 var doRedirect = function() {{
                                     if (!redir || didRedirect) return;
                                     didRedirect = true;
                                     window.location.href = redir;
+                                }};
+                                var scheduleRedirect = function() {{
+                                    if (!redir || didRedirect) return;
+                                    setTimeout(doRedirect, 180);
                                 }};
                                 if (evName) {{
                                     window.dataLayer = window.dataLayer || [];
@@ -1642,9 +1654,13 @@ pub fn render_public_form_html_with_instance(
                                         if (cc && pStr.charAt(0) !== '+') pStr = cc + pStr;
                                         var pClean = pStr.replace(/[^\d+]/g, '');
                                         if (pClean.indexOf('00') === 0) pClean = '+' + pClean.slice(2);
-                                        if (pClean.indexOf('+310') === 0) pClean = '+31' + pClean.slice(4);
-                                        if (pClean.charAt(0) !== '+' && pClean.charAt(0) === '0' && pClean.length >= 10) pClean = '+31' + pClean.slice(1);
-                                        else if (pClean.charAt(0) !== '+' && pClean.length === 8) pClean = '+316' + pClean;
+                                        pClean = pClean.replace(/^\+(31|32|33|44|49)0/, '+$1');
+                                        if (pClean.charAt(0) !== '+') {{
+                                            if (pClean.charAt(0) === '0' && pClean.length >= 10) pClean = '+31' + pClean.slice(1);
+                                            else if (pClean.indexOf('31') === 0 && pClean.length === 11) pClean = '+' + pClean;
+                                            else if (/^[1-9]\d{{8}}$/.test(pClean)) pClean = '+31' + pClean;
+                                            else if (pClean.length === 8) pClean = '+316' + pClean;
+                                        }}
                                         if (pClean.charAt(0) === '+' && pClean.length >= 10) ud.phone_number = pClean;
                                     }}
                                     var fn = String(dataObj.first_name || dataObj.voornaam || '').trim();
@@ -1658,35 +1674,15 @@ pub fn render_public_form_html_with_instance(
                                         }}
                                     }}
                                     var pc = String(dataObj.postcode || dataObj.postal_code || '').trim();
-                                    if (fn || ln || pc) {{
+                                    var ct = String(dataObj.city || dataObj.plaats || '').trim();
+                                    if (fn || ln || pc || ct) {{
                                         ud.address = {{ country: 'NL' }};
                                         if (fn) ud.address.first_name = fn;
                                         if (ln) ud.address.last_name = ln;
                                         if (pc) ud.address.postal_code = pc;
+                                        if (ct) ud.address.city = ct;
                                     }}
                                     if (ud.email || ud.phone_number || ud.address) window.gtag('set', 'user_data', ud);
-                                }}
-                                if (typeof window.gtag === 'function') {{
-                                    if (evName) {{
-                                        window.gtag('event', evName, {{
-                                            transaction_id: txId,
-                                            value: 1.0,
-                                            currency: 'EUR',
-                                            form_id: String(formId || ''),
-                                            transport_type: 'beacon'
-                                        }});
-                                    }}
-                                    if (sendTo) {{
-                                        var convCfg = {{
-                                            send_to: sendTo,
-                                            value: 1.0,
-                                            currency: 'EUR',
-                                            transaction_id: txId,
-                                            transport_type: 'beacon'
-                                        }};
-                                        if (redir) convCfg.event_callback = doRedirect;
-                                        window.gtag('event', 'conversion', convCfg);
-                                    }}
                                 }}
                                 if (fbqEv && typeof window.fbq === 'function') {{
                                     String(fbqEv).split(',').forEach(function(part, idx) {{
@@ -1709,6 +1705,34 @@ pub fn render_public_form_html_with_instance(
                                         detail: {{ form_id: formId, entry_id: payload.entry_id || null, transaction_id: txId, conversion_event: evName, payload: payload, data: dataObj }}
                                     }}));
                                 }} catch(_) {{}}
+                                if (typeof window.gtag === 'function') {{
+                                    var isAdsConv = !!(sendTo && (/^AW-/i.test(sendTo) || sendTo.indexOf('/') !== -1));
+                                    if (evName) {{
+                                        var evCfg = {{
+                                            transaction_id: txId,
+                                            value: 1.0,
+                                            currency: 'EUR',
+                                            form_id: String(formId || ''),
+                                            transport_type: 'beacon'
+                                        }};
+                                        if (sendTo && !isAdsConv) {{
+                                            evCfg.send_to = sendTo;
+                                            if (redir) evCfg.event_callback = scheduleRedirect;
+                                        }}
+                                        window.gtag('event', evName, evCfg);
+                                    }}
+                                    if (isAdsConv) {{
+                                        var convCfg = {{
+                                            send_to: sendTo,
+                                            value: 1.0,
+                                            currency: 'EUR',
+                                            transaction_id: txId,
+                                            transport_type: 'beacon'
+                                        }};
+                                        if (redir) convCfg.event_callback = scheduleRedirect;
+                                        window.gtag('event', 'conversion', convCfg);
+                                    }}
+                                }}
                                 form.reset();
                                 var ts = form.querySelector('input[name="_dp_ts"]');
                                 if (ts) ts.value = String(Date.now());
@@ -1718,7 +1742,7 @@ pub fn render_public_form_html_with_instance(
                                     statusEl.textContent = '✓ ' + (payload.message || statusEl.getAttribute('data-success') || 'Submitted successfully!');
                                 }}
                                 if (redir) {{
-                                    setTimeout(doRedirect, 450);
+                                    setTimeout(doRedirect, 650);
                                 }}
                             }} else {{
                                 if (statusEl) {{

@@ -586,6 +586,38 @@ impl Database {
         )?;
         Ok((pruned_logs, pruned_queue))
     }
+
+    /// Deletes metadata-only rows from `daypress_email_log` (used by admins to scrub test-lead
+    /// email audit trails), optionally filtered by `status` (e.g. `"intercepted"`, `"logged"`)
+    /// and/or `since` (RFC3339 or `YYYY-MM-DD...` timestamp).
+    pub fn clear_email_logs(
+        &self,
+        status_filter: Option<&str>,
+        since: Option<&str>,
+    ) -> Result<usize, AppError> {
+        let conn = self
+            .conn
+            .lock()
+            .map_err(|_| AppError::Internal("Database lock poisoned".to_string()))?;
+        let st = status_filter.map(str::trim).filter(|s| !s.is_empty());
+        let ts = since.map(str::trim).filter(|s| !s.is_empty());
+        let deleted = match (st, ts) {
+            (Some(s), Some(t)) => conn.execute(
+                "DELETE FROM daypress_email_log WHERE status = ?1 AND created_at >= ?2",
+                params![s, t],
+            )?,
+            (Some(s), None) => conn.execute(
+                "DELETE FROM daypress_email_log WHERE status = ?1",
+                params![s],
+            )?,
+            (None, Some(t)) => conn.execute(
+                "DELETE FROM daypress_email_log WHERE created_at >= ?1",
+                params![t],
+            )?,
+            (None, None) => conn.execute("DELETE FROM daypress_email_log", [])?,
+        };
+        Ok(deleted)
+    }
 }
 
 /// Spawns the background email retry worker (15s tick, single-flight guarded) and hourly GDPR retention pruner.
@@ -612,4 +644,49 @@ pub fn spawn_email_retry_worker(db: Database) {
             in_flight.store(false, Ordering::SeqCst);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_email_logs_supports_status_filter_and_full_purge() {
+        let db = Database::new_in_memory().expect("in-memory db");
+        for (st, subj) in [
+            ("intercepted", "Test Lead 1"),
+            ("intercepted", "Test Lead 2"),
+            ("sent", "Real Email"),
+        ] {
+            db.log_email_metadata(&EmailLogMetadata {
+                recipient: "client@example.com",
+                effective_recipient: "billy@onlyforward.nl",
+                subject: subj,
+                from_email: "noreply@example.com",
+                reply_to: "",
+                transport: "postmark",
+                source: "agency",
+                delivery_mode: "catch_all",
+                status: st,
+                latency_ms: 42,
+                provider_message_id: None,
+                error_message: None,
+                category: "form_notification",
+            })
+            .expect("log email");
+        }
+        assert_eq!(db.list_email_logs_full(50).expect("list").len(), 3);
+
+        let removed_intercepted = db
+            .clear_email_logs(Some("intercepted"), None)
+            .expect("clear intercepted");
+        assert_eq!(removed_intercepted, 2);
+        let remaining = db.list_email_logs_full(50).expect("list remaining");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].status, "sent");
+
+        let removed_rest = db.clear_email_logs(None, None).expect("clear all");
+        assert_eq!(removed_rest, 1);
+        assert!(db.list_email_logs_full(50).expect("list empty").is_empty());
+    }
 }

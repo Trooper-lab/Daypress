@@ -524,32 +524,16 @@ fn render_attribution_and_hooks_head(settings: &DaypressSettingsResponse) -> Str
 				navigated = true;
 				window.location.href = navigateUrl;
 			}}
+			function schedNav() {{
+				if (navigated || !navigateUrl) return;
+				setTimeout(finishNav, 80);
+			}}
 			if (navigateUrl) {{
-				setTimeout(finishNav, 350);
+				setTimeout(finishNav, 400);
 			}}
 			try {{
 				window.dataLayer = window.dataLayer || [];
 				window.dataLayer.push({{ event: evName, method: methodName, link_url: href }});
-			}} catch(e) {{}}
-			try {{
-				if (typeof window.gtag === 'function') {{
-					window.gtag('event', 'contact', {{
-						method: methodName,
-						value: 1.0,
-						currency: 'EUR',
-						transport_type: 'beacon'
-					}});
-					if (sendTo) {{
-						var convParams = {{
-							send_to: sendTo,
-							value: 1.0,
-							currency: 'EUR',
-							transport_type: 'beacon'
-						}};
-						if (navigateUrl) convParams.event_callback = finishNav;
-						window.gtag('event', 'conversion', convParams);
-					}}
-				}}
 			}} catch(e) {{}}
 			try {{
 				if (typeof window.fbq === 'function') {{
@@ -578,6 +562,32 @@ fn render_attribution_and_hooks_head(settings: &DaypressSettingsResponse) -> Str
 					navigator.sendBeacon('/wp-json/daypress/v1/analytics/event', new Blob([body], {{ type: 'application/json' }}));
 				}}
 			}} catch(e) {{}}
+			try {{
+				if (typeof window.gtag === 'function') {{
+					var isAdsConv = !!(sendTo && (/^AW-/i.test(sendTo) || sendTo.indexOf('/') !== -1));
+					var contactParams = {{
+						method: methodName,
+						value: 1.0,
+						currency: 'EUR',
+						transport_type: 'beacon'
+					}};
+					if (sendTo && !isAdsConv) {{
+						contactParams.send_to = sendTo;
+						if (navigateUrl) contactParams.event_callback = schedNav;
+					}}
+					window.gtag('event', 'contact', contactParams);
+					if (isAdsConv) {{
+						var convParams = {{
+							send_to: sendTo,
+							value: 1.0,
+							currency: 'EUR',
+							transport_type: 'beacon'
+						}};
+						if (navigateUrl) convParams.event_callback = schedNav;
+						window.gtag('event', 'conversion', convParams);
+					}}
+				}}
+			}} catch(e) {{}}
 		}}
 		document.addEventListener('click', function(e) {{
 			var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
@@ -585,6 +595,7 @@ fn render_attribution_and_hooks_head(settings: &DaypressSettingsResponse) -> Str
 			var href = (a.getAttribute('href') || '').trim();
 			var low = href.toLowerCase();
 			var canDelayNav = !e.defaultPrevented && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+			var isBlankTarget = (a.getAttribute('target') || '').toLowerCase() === '_blank';
 			if ({track_tel} && low.indexOf('tel:') === 0) {{
 				var navTel = (canDelayNav && '{tel_label}') ? href : '';
 				if (navTel) e.preventDefault();
@@ -593,8 +604,10 @@ fn render_attribution_and_hooks_head(settings: &DaypressSettingsResponse) -> Str
 				var navMail = (canDelayNav && '{mailto_label}') ? href : '';
 				if (navMail) e.preventDefault();
 				fireClickConv('mailto_click', 'email', 'email_click', '{mailto_label}', href, navMail);
-			}} else if ({track_wa} && (low.indexOf('wa.me/') !== -1 || low.indexOf('api.whatsapp.com') !== -1)) {{
-				fireClickConv('whatsapp_click', 'whatsapp', 'whatsapp_click', '{wa_label}', href, '');
+			}} else if ({track_wa} && (low.indexOf('wa.me/') !== -1 || low.indexOf('api.whatsapp.com') !== -1 || low.indexOf('whatsapp://') === 0)) {{
+				var navWa = (canDelayNav && !isBlankTarget && '{wa_label}') ? href : '';
+				if (navWa) e.preventDefault();
+				fireClickConv('whatsapp_click', 'whatsapp', 'whatsapp_click', '{wa_label}', href, navWa);
 			}}
 		}}, true);
 	}})();
@@ -823,7 +836,9 @@ fn render_cookie_consent_banner(settings: &DaypressSettingsResponse) -> String {
 			window.dataLayer.push({{
 				event: 'cookie_consent_update',
 				analytics_storage: c.analytics ? 'granted' : 'denied',
-				ad_storage: c.marketing ? 'granted' : 'denied'
+				ad_storage: c.marketing ? 'granted' : 'denied',
+				ad_user_data: c.marketing ? 'granted' : 'denied',
+				ad_personalization: c.marketing ? 'granted' : 'denied'
 			}});
 		}} catch(e) {{}}
 		if (typeof window.fbq === 'function') {{
@@ -1963,10 +1978,24 @@ mod tests {
             "Hotjar must stay gated behind analytics consent when cookie banner is enabled"
         );
         assert!(html.contains("event: 'cookie_consent_update'"));
+        assert!(html.contains("ad_user_data: c.marketing ? 'granted' : 'denied'"));
         assert!(html.contains("transport_type: 'beacon'"));
         assert!(html.contains("window.daypressTrack(evName, true)"));
         assert!(html.contains("window.fbq('trackCustom'"));
         assert!(!html.contains("/__daypress_event"));
+        let click_fbq = html
+            .find("window.fbq('track', 'Contact'")
+            .expect("click fbq");
+        let click_dp = html
+            .find("window.daypressTrack(evName, true)")
+            .expect("click dp");
+        let click_conv = html
+            .find("window.gtag('event', 'conversion', convParams)")
+            .expect("click conv");
+        assert!(
+            click_fbq < click_conv && click_dp < click_conv,
+            "click fbq and daypressTrack must execute before gtag conversion event_callback"
+        );
     }
 
     #[test]

@@ -352,6 +352,24 @@ pub(crate) async fn get_email_logs_handler(
     })))
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct ClearEmailLogsQuery {
+    pub status: Option<String>,
+    pub since: Option<String>,
+}
+
+pub(crate) async fn clear_email_logs_handler(
+    _auth: crate::auth::AdminUser,
+    State(db): State<Database>,
+    Query(q): Query<ClearEmailLogsQuery>,
+) -> Result<Json<Value>, AppError> {
+    let deleted_logs = db.clear_email_logs(q.status.as_deref(), q.since.as_deref())?;
+    Ok(Json(serde_json::json!({
+        "cleared": true,
+        "deleted_logs": deleted_logs,
+    })))
+}
+
 pub(crate) async fn prune_email_logs_handler(
     _auth: crate::auth::AdminUser,
     State(db): State<Database>,

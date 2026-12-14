@@ -432,7 +432,10 @@ fn daypress_v1_routes() -> Router<Database> {
             "/email/queue/{id}/cancel",
             axum::routing::post(cancel_email_queue_job_handler),
         )
-        .route("/email/logs", get(get_email_logs_handler))
+        .route(
+            "/email/logs",
+            get(get_email_logs_handler).delete(clear_email_logs_handler),
+        )
         .route(
             "/email/logs/prune",
             axum::routing::post(prune_email_logs_handler),
