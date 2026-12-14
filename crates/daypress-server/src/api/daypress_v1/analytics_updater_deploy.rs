@@ -203,6 +203,39 @@ pub(crate) async fn save_analytics_settings_handler(
     })))
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub struct ResetAnalyticsPayload {
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub since: Option<String>,
+}
+
+pub(crate) async fn reset_analytics_handler(
+    _auth: crate::auth::AdminUser,
+    State(db): State<Database>,
+    Json(payload): Json<ResetAnalyticsPayload>,
+) -> Result<Json<Value>, AppError> {
+    let scope = payload
+        .scope
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("conversions");
+    if !scope.eq_ignore_ascii_case("conversions") && !scope.eq_ignore_ascii_case("all") {
+        return Err(AppError::BadRequest(
+            "scope must be 'conversions' or 'all'".to_string(),
+        ));
+    }
+    let (deleted_events, updated_daily) = db.reset_analytics(scope, payload.since.as_deref())?;
+    Ok(Json(serde_json::json!({
+        "reset": true,
+        "scope": scope.to_ascii_lowercase(),
+        "deleted_events": deleted_events,
+        "updated_daily_rows": updated_daily,
+    })))
+}
+
 // --- Native Subsystems: Transactional Email Dispatcher, Settings, Queue & Logs ---
 
 pub(crate) async fn send_email_handler(

@@ -2072,6 +2072,120 @@ pub(crate) async fn attach_form_v1_handler(
     }
 }
 
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct ListFormEntriesV1Query {
+    pub status: Option<String>,
+    pub search: Option<String>,
+    pub limit: Option<i64>,
+}
+
+pub(crate) async fn list_form_entries_v1_handler(
+    _admin: AdminUser,
+    State(db): State<Database>,
+    AxPath(id): AxPath<i64>,
+    Query(query): Query<ListFormEntriesV1Query>,
+) -> Result<Json<Value>, AppError> {
+    if db.get_form(id)?.is_none() {
+        return Err(AppError::NotFound(format!("Form #{id} not found")));
+    }
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    let entries = db.list_form_entries_filtered(
+        Some(id),
+        query.status.as_deref(),
+        query.search.as_deref(),
+        limit,
+    )?;
+    let items: Vec<Value> = entries
+        .into_iter()
+        .map(|e| {
+            let crm = db.get_form_entry_crm_info(e.id).ok().flatten();
+            let parsed_data: Value = serde_json::from_str(&e.data_json).unwrap_or(Value::Null);
+            serde_json::json!({
+                "id": e.id,
+                "form_id": e.form_id,
+                "form_title": e.form_title,
+                "status": e.status,
+                "email_status": e.email_status,
+                "webhook_status": e.webhook_status,
+                "source_url": e.source_url,
+                "created_at": e.created_at,
+                "data": parsed_data,
+                "crm_status": crm.as_ref().map(|c| c.crm_status.as_str()).unwrap_or("none"),
+                "crm_contact_id": crm.as_ref().and_then(|c| c.crm_contact_id.as_deref()),
+                "lead_score": crm.as_ref().and_then(|c| c.lead_score),
+            })
+        })
+        .collect();
+    Ok(Json(serde_json::json!({
+        "form_id": id,
+        "count": items.len(),
+        "entries": items,
+    })))
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub(crate) struct DeleteFormEntryV1Query {
+    #[serde(default)]
+    pub delete_crm: bool,
+}
+
+pub(crate) async fn delete_form_entry_v1_handler(
+    _admin: AdminUser,
+    State(db): State<Database>,
+    AxPath(entry_id): AxPath<i64>,
+    Query(query): Query<DeleteFormEntryV1Query>,
+) -> Result<Json<Value>, AppError> {
+    let Some(entry) = db.get_form_entry_by_id(entry_id)? else {
+        return Err(AppError::NotFound(format!(
+            "Form entry #{entry_id} not found"
+        )));
+    };
+    let crm = db.get_form_entry_crm_info(entry_id).ok().flatten();
+    let crm_contact_id = crm
+        .as_ref()
+        .and_then(|c| c.crm_contact_id.clone())
+        .filter(|s| !s.trim().is_empty());
+    let crm_is_dry = crm
+        .as_ref()
+        .is_some_and(|c| c.crm_status.eq_ignore_ascii_case("dry_run"));
+
+    let mut crm_deleted = false;
+    let mut crm_http_status: Option<u16> = None;
+    let mut crm_error: Option<String> = None;
+    if query.delete_crm && !crm_is_dry {
+        if let Some(ref cid) = crm_contact_id {
+            match crate::integrations::ghl::delete_ghl_contact(
+                &db,
+                entry.form_id,
+                cid,
+                GhlClientOptions::default(),
+            )
+            .await
+            {
+                Ok((ok, st, err)) => {
+                    crm_deleted = ok;
+                    crm_http_status = st;
+                    crm_error = err;
+                }
+                Err(e) => {
+                    crm_error = Some(e.to_string());
+                }
+            }
+        }
+    }
+
+    let deleted = db.delete_form_entry(entry_id)?;
+    Ok(Json(serde_json::json!({
+        "deleted": deleted,
+        "entry_id": entry_id,
+        "form_id": entry.form_id,
+        "crm_contact_id": crm_contact_id,
+        "crm_deleted": crm_deleted,
+        "crm_http_status": crm_http_status,
+        "crm_error": crm_error,
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2359,5 +2473,46 @@ mod tests {
         assert_eq!(crm_info.lead_score, Some(8));
         assert_eq!(crm_info.crm_status, "dry_run");
         assert!(crm_info.attribution_json.contains("GCLID_FETCH"));
+
+        // 4. Verify cascade delete of form entry cleans up thankyou tokens & CRM jobs,
+        //    and reset_analytics('conversions') clears form_submit conversions while preserving pageviews.
+        let _ = db.record_analytics_event(
+            "visitor-keep",
+            "/landing",
+            "",
+            "desktop",
+            "NL",
+            Some("google"),
+            Some("cpc"),
+            Some("camp1"),
+        );
+        assert!(db.delete_form_entry(eid).unwrap());
+        assert!(db.get_form_entry_by_id(eid).unwrap().is_none());
+        assert!(db
+            .list_crm_sync_jobs(Some(eid), None, 10)
+            .unwrap()
+            .is_empty());
+
+        let (del_conv, _) = db.reset_analytics("conversions", None).unwrap();
+        assert!(
+            del_conv >= 1,
+            "expected form_submit conversion to be purged"
+        );
+        let summary_after = db
+            .get_analytics_dashboard_filtered("30d", &AnalyticsFilter::default())
+            .unwrap();
+        assert_eq!(summary_after.total_conversions, 0);
+        assert!(
+            summary_after.total_pageviews >= 1,
+            "conversions reset must preserve recorded pageviews"
+        );
+
+        let (del_all, _) = db.reset_analytics("all", None).unwrap();
+        assert!(del_all >= 1);
+        let summary_empty = db
+            .get_analytics_dashboard_filtered("30d", &AnalyticsFilter::default())
+            .unwrap();
+        assert_eq!(summary_empty.total_pageviews, 0);
+        assert_eq!(summary_empty.total_conversions, 0);
     }
 }

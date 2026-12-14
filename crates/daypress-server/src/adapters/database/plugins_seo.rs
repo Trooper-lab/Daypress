@@ -1180,11 +1180,25 @@ impl Database {
                 }
             }
         }
-        let conn = self.conn.lock().unwrap();
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let rows = conn.execute(
             "DELETE FROM daypress_form_entries WHERE id = ?1",
             params![entry_id],
         )?;
+        if rows > 0 {
+            let _ = conn.execute(
+                "DELETE FROM daypress_crm_sync_queue WHERE entry_id = ?1",
+                params![entry_id],
+            );
+            let _ = conn.execute(
+                "DELETE FROM daypress_thankyou_tokens WHERE entry_id = ?1",
+                params![entry_id],
+            );
+            let _ = conn.execute(
+                "DELETE FROM daypress_email_queue WHERE related_entry_id = ?1",
+                params![entry_id],
+            );
+        }
         Ok(rows > 0)
     }
 

@@ -725,6 +725,94 @@ impl Database {
         Ok(deleted)
     }
 
+    /// Resets analytics telemetry (`scope`: `"conversions"` or `"all"`), optionally restricted to
+    /// rows created at or after `since` (`YYYY-MM-DD HH:MM:SS`), and reconciles
+    /// `daypress_analytics_daily` so test-lead cleanup leaves zero stale conversion counts.
+    pub fn reset_analytics(&self, scope: &str, since: Option<&str>) -> Result<(usize, usize)> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let clean_since = since.map(str::trim).filter(|s| !s.is_empty());
+        let is_all = scope.trim().eq_ignore_ascii_case("all");
+
+        let deleted_events = if is_all {
+            if let Some(ts) = clean_since {
+                let d = conn.execute(
+                    "DELETE FROM daypress_analytics_events WHERE created_at >= ?1",
+                    params![ts],
+                )?;
+                let _ = conn.execute(
+                    "DELETE FROM daypress_web_vitals WHERE created_at >= ?1",
+                    params![ts],
+                );
+                d
+            } else {
+                let d = conn.execute("DELETE FROM daypress_analytics_events", [])?;
+                let _ = conn.execute("DELETE FROM daypress_web_vitals", []);
+                d
+            }
+        } else if let Some(ts) = clean_since {
+            conn.execute(
+                "DELETE FROM daypress_analytics_events WHERE event_type IN ('form_submit', 'goal', 'conversion') AND created_at >= ?1",
+                params![ts],
+            )?
+        } else {
+            conn.execute(
+                "DELETE FROM daypress_analytics_events WHERE event_type IN ('form_submit', 'goal', 'conversion')",
+                [],
+            )?
+        };
+
+        let updated_daily = if is_all && clean_since.is_none() {
+            conn.execute("DELETE FROM daypress_analytics_daily", [])?
+        } else {
+            let date_cutoff = clean_since.map(|ts| ts.chars().take(10).collect::<String>());
+            let mut affected = 0usize;
+            if let Some(ref dc) = date_cutoff {
+                if is_all {
+                    affected += conn.execute(
+                        "DELETE FROM daypress_analytics_daily WHERE date >= ?1",
+                        params![dc],
+                    )?;
+                } else {
+                    affected += conn.execute(
+                        "UPDATE daypress_analytics_daily SET conversions = 0 WHERE date >= ?1",
+                        params![dc],
+                    )?;
+                }
+            } else {
+                affected +=
+                    conn.execute("UPDATE daypress_analytics_daily SET conversions = 0", [])?;
+            }
+            // Recompute daily rollups from remaining raw events.
+            affected += conn.execute(
+                r#"INSERT INTO daypress_analytics_daily
+                       (date, page_url, unique_visitors, pageviews, bounces, conversions, total_duration_secs, scroll_sum, engaged_views)
+                   SELECT
+                       substr(created_at, 1, 10) AS d,
+                       page_url,
+                       COUNT(DISTINCT visitor_hash) AS uv,
+                       SUM(CASE WHEN event_type = 'pageview' THEN 1 ELSE 0 END) AS pv,
+                       0 AS bnc,
+                       SUM(CASE WHEN event_type IN ('form_submit', 'goal', 'conversion') THEN 1 ELSE 0 END) AS conv,
+                       SUM(CASE WHEN event_type = 'pageview' THEN COALESCE(duration_secs, 0) ELSE 0 END) AS dur,
+                       SUM(CASE WHEN event_type = 'pageview' THEN COALESCE(scroll_depth, 0) ELSE 0 END) AS scr,
+                       SUM(CASE WHEN event_type = 'pageview' AND (COALESCE(duration_secs, 0) > 0 OR COALESCE(scroll_depth, 0) > 0) THEN 1 ELSE 0 END) AS eng
+                   FROM daypress_analytics_events
+                   GROUP BY d, page_url
+                   ON CONFLICT(date, page_url) DO UPDATE SET
+                       unique_visitors = excluded.unique_visitors,
+                       pageviews = excluded.pageviews,
+                       conversions = excluded.conversions,
+                       total_duration_secs = excluded.total_duration_secs,
+                       scroll_sum = excluded.scroll_sum,
+                       engaged_views = excluded.engaged_views"#,
+                [],
+            )?;
+            affected
+        };
+
+        Ok((deleted_events, updated_daily))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn record_analytics_event(
         &self,

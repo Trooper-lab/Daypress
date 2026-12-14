@@ -388,6 +388,11 @@ fn daypress_v1_routes() -> Router<Database> {
             "/forms/{id}/attach",
             axum::routing::post(attach_form_v1_handler),
         )
+        .route("/forms/{id}/entries", get(list_form_entries_v1_handler))
+        .route(
+            "/forms/entries/{entry_id}",
+            axum::routing::delete(delete_form_entry_v1_handler),
+        )
         .route(
             "/forms/{id}/submit",
             axum::routing::post(submit_form_handler),
@@ -401,6 +406,10 @@ fn daypress_v1_routes() -> Router<Database> {
         .route(
             "/analytics/settings",
             get(get_analytics_settings_handler).post(save_analytics_settings_handler),
+        )
+        .route(
+            "/analytics/reset",
+            axum::routing::post(reset_analytics_handler),
         )
         // Native Subsystem: Transactional Email Dispatcher, Settings, Retry Queue & Logs
         .route("/email/send", axum::routing::post(send_email_handler))

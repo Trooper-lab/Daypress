@@ -312,7 +312,13 @@ fn render_tracking_and_consent_head(settings: &DaypressSettingsResponse) -> (Str
     }
 
     if !hotjar_id.is_empty() {
-        let open = script_open("analytics");
+        // Hotjar does not implement Consent Mode v2, so always gate it behind analytics consent
+        // whenever the cookie banner is enabled.
+        let open = if priv_cfg.cookie_banner_enabled {
+            r#"<script type="text/plain" data-cookie-category="analytics">"#.to_string()
+        } else {
+            "<script>".to_string()
+        };
         let hj_js = escape_js_string(&hotjar_id);
         head.push_str(&format!(
             r#"
@@ -511,24 +517,65 @@ fn render_attribution_and_hooks_head(settings: &DaypressSettingsResponse) -> Str
             r#"
 	<script id="dp-click-conversion-hooks">
 	(function(){{
-		function fireClickConv(evName, sendTo, href) {{
+		function fireClickConv(evName, methodName, customFbqName, sendTo, href, navigateUrl) {{
+			var navigated = false;
+			function finishNav() {{
+				if (navigated || !navigateUrl) return;
+				navigated = true;
+				window.location.href = navigateUrl;
+			}}
+			if (navigateUrl) {{
+				setTimeout(finishNav, 350);
+			}}
 			try {{
 				window.dataLayer = window.dataLayer || [];
-				window.dataLayer.push({{ event: evName, link_url: href }});
+				window.dataLayer.push({{ event: evName, method: methodName, link_url: href }});
 			}} catch(e) {{}}
 			try {{
-				if (sendTo && typeof window.gtag === 'function') {{
-					window.gtag('event', 'conversion', {{ send_to: sendTo }});
+				if (typeof window.gtag === 'function') {{
+					window.gtag('event', 'contact', {{
+						method: methodName,
+						value: 1.0,
+						currency: 'EUR',
+						transport_type: 'beacon'
+					}});
+					if (sendTo) {{
+						var convParams = {{
+							send_to: sendTo,
+							value: 1.0,
+							currency: 'EUR',
+							transport_type: 'beacon'
+						}};
+						if (navigateUrl) convParams.event_callback = finishNav;
+						window.gtag('event', 'conversion', convParams);
+					}}
 				}}
 			}} catch(e) {{}}
 			try {{
 				if (typeof window.fbq === 'function') {{
 					window.fbq('track', 'Contact', {{ content_name: evName }});
+					if (customFbqName) {{
+						window.fbq('trackCustom', customFbqName, {{ link_url: href }});
+					}}
 				}}
 			}} catch(e) {{}}
 			try {{
-				if (navigator.sendBeacon) {{
-					navigator.sendBeacon('/__daypress_event?name=' + encodeURIComponent(evName), JSON.stringify({{ href: href, page: window.location.pathname }}));
+				if (typeof window.daypressTrack === 'function') {{
+					window.daypressTrack(evName, true);
+				}} else if (!navigator.webdriver && navigator.sendBeacon) {{
+					var sp = new URLSearchParams(window.location.search || '');
+					var attr = (window.dpAttribution && typeof window.dpAttribution.get === 'function') ? (window.dpAttribution.get() || {{}}) : {{}};
+					var body = JSON.stringify({{
+						page_url: window.location.pathname,
+						referrer: document.referrer || '',
+						device_type: window.innerWidth < 768 ? 'mobile' : (window.innerWidth < 1024 ? 'tablet' : 'desktop'),
+						utm_source: sp.get('utm_source') || attr.utm_source || '',
+						utm_medium: sp.get('utm_medium') || attr.utm_medium || '',
+						utm_campaign: sp.get('utm_campaign') || attr.utm_campaign || '',
+						event_type: 'goal',
+						goal_name: evName
+					}});
+					navigator.sendBeacon('/wp-json/daypress/v1/analytics/event', new Blob([body], {{ type: 'application/json' }}));
 				}}
 			}} catch(e) {{}}
 		}}
@@ -537,12 +584,17 @@ fn render_attribution_and_hooks_head(settings: &DaypressSettingsResponse) -> Str
 			if (!a) return;
 			var href = (a.getAttribute('href') || '').trim();
 			var low = href.toLowerCase();
+			var canDelayNav = !e.defaultPrevented && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
 			if ({track_tel} && low.indexOf('tel:') === 0) {{
-				fireClickConv('tel_click', '{tel_label}', href);
+				var navTel = (canDelayNav && '{tel_label}') ? href : '';
+				if (navTel) e.preventDefault();
+				fireClickConv('tel_click', 'phone', 'tel_click', '{tel_label}', href, navTel);
 			}} else if ({track_mailto} && low.indexOf('mailto:') === 0) {{
-				fireClickConv('mailto_click', '{mailto_label}', href);
+				var navMail = (canDelayNav && '{mailto_label}') ? href : '';
+				if (navMail) e.preventDefault();
+				fireClickConv('mailto_click', 'email', 'email_click', '{mailto_label}', href, navMail);
 			}} else if ({track_wa} && (low.indexOf('wa.me/') !== -1 || low.indexOf('api.whatsapp.com') !== -1)) {{
-				fireClickConv('whatsapp_click', '{wa_label}', href);
+				fireClickConv('whatsapp_click', 'whatsapp', 'whatsapp_click', '{wa_label}', href, '');
 			}}
 		}}, true);
 	}})();
@@ -766,6 +818,14 @@ fn render_cookie_consent_banner(settings: &DaypressSettingsResponse) -> String {
 				analytics_storage: c.analytics ? 'granted' : 'denied'
 			}});
 		}}
+		try {{
+			window.dataLayer = window.dataLayer || [];
+			window.dataLayer.push({{
+				event: 'cookie_consent_update',
+				analytics_storage: c.analytics ? 'granted' : 'denied',
+				ad_storage: c.marketing ? 'granted' : 'denied'
+			}});
+		}} catch(e) {{}}
 		if (typeof window.fbq === 'function') {{
 			window.fbq('consent', c.marketing ? 'grant' : 'revoke');
 		}}
@@ -1625,13 +1685,14 @@ fn render_base_layout_inner(
 			if (!canTrack()) return;
 			try {{
 				var sp = new URLSearchParams(window.location.search || '');
+				var attr = (window.dpAttribution && typeof window.dpAttribution.get === 'function') ? (window.dpAttribution.get() || {{}}) : {{}};
 				var payload = {{
 					page_url: window.location.pathname,
-					referrer: document.referrer || '',
+					referrer: document.referrer || attr.referrer || '',
 					device_type: detectDevice(),
-					utm_source: sp.get('utm_source') || '',
-					utm_medium: sp.get('utm_medium') || '',
-					utm_campaign: sp.get('utm_campaign') || '',
+					utm_source: sp.get('utm_source') || attr.utm_source || '',
+					utm_medium: sp.get('utm_medium') || attr.utm_medium || '',
+					utm_campaign: sp.get('utm_campaign') || attr.utm_campaign || '',
 					event_type: eventType || 'pageview',
 					goal_name: goalName || ''
 				}};
@@ -1642,8 +1703,8 @@ fn render_base_layout_inner(
 				transmitJson('/wp-json/daypress/v1/analytics/event', payload, !!preferBeacon);
 			}} catch(e) {{}}
 		}}
-		window.daypressTrack = function(goalName) {{
-			if (goalName) sendEvent('goal', String(goalName), null, false);
+		window.daypressTrack = function(goalName, preferBeacon) {{
+			if (goalName) sendEvent('goal', String(goalName), null, preferBeacon !== false);
 		}};
 		var pvSent = false;
 		function trackPageviewOnce() {{
@@ -1897,6 +1958,15 @@ mod tests {
         assert!(html.contains("tel_click"));
         assert!(html.contains(r#"<div id="booking-widget">Book Tour</div>"#));
         assert!(html.contains("dp-hash-query-router"));
+        assert!(
+            html.contains(r#"<script type="text/plain" data-cookie-category="analytics">(function(h,o,t,j,a,r)"#),
+            "Hotjar must stay gated behind analytics consent when cookie banner is enabled"
+        );
+        assert!(html.contains("event: 'cookie_consent_update'"));
+        assert!(html.contains("transport_type: 'beacon'"));
+        assert!(html.contains("window.daypressTrack(evName, true)"));
+        assert!(html.contains("window.fbq('trackCustom'"));
+        assert!(!html.contains("/__daypress_event"));
     }
 
     #[test]

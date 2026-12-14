@@ -1608,32 +1608,107 @@ pub fn render_public_form_html_with_instance(
                             var res = await fetch('/wp-json/daypress/v1/forms/' + formId + '/submit', fetchOpts);
                             var payload = await res.json().catch(function() {{ return {{}}; }});
                             if (res.ok) {{
+                                var txId = payload.dp_lead ? String(payload.dp_lead) : (payload.entry_id ? ('dp_entry_' + String(payload.entry_id)) : ('dp_' + String(Date.now())));
                                 if (payload.dp_lead) {{
                                     try {{ sessionStorage.setItem('form_submitted', String(payload.dp_lead)); }} catch(_) {{}}
                                 }}
+                                try {{ sessionStorage.setItem('dp_conv_fired_' + txId, '1'); sessionStorage.setItem('dp_last_conv_tx', txId); }} catch(_) {{}}
                                 var evName = payload.conversion_event || cfg.conversion_event_name || 'generate_lead';
                                 var sendTo = payload.gtag_send_to || cfg.gtag_send_to || '';
                                 var fbqEv = payload.fbq_event_name || cfg.fbq_event_name || '';
                                 var afzLbl = payload.adflow_lead_label || cfg.adflow_lead_label || '';
+                                var redir = payload.redirect_url || cfg.redirect_url || (statusEl && statusEl.getAttribute('data-redirect')) || '';
+                                if (redir && payload.dp_lead && redir.indexOf('dp_lead=') === -1) {{
+                                    redir += (redir.indexOf('?') === -1 ? '?' : '&') + 'dp_lead=' + encodeURIComponent(payload.dp_lead);
+                                }}
+                                var didRedirect = false;
+                                var doRedirect = function() {{
+                                    if (!redir || didRedirect) return;
+                                    didRedirect = true;
+                                    window.location.href = redir;
+                                }};
                                 if (evName) {{
                                     window.dataLayer = window.dataLayer || [];
-                                    window.dataLayer.push({{ event: evName, form_id: formId, dp_lead: payload.dp_lead || '', lead_score: payload.lead_score }});
+                                    window.dataLayer.push({{ event: evName, form_id: formId, entry_id: payload.entry_id || '', transaction_id: txId, dp_lead: payload.dp_lead || '', lead_score: payload.lead_score }});
                                 }}
                                 if (cfg.enhanced_conversions && typeof window.gtag === 'function') {{
                                     var ud = {{}};
-                                    if (dataObj.email || dataObj.your_email) ud.email = String(dataObj.email || dataObj.your_email).trim().toLowerCase();
-                                    if (dataObj.phone || dataObj.telefoon) ud.phone_number = String(dataObj.phone || dataObj.telefoon).trim();
-                                    if (ud.email || ud.phone_number) window.gtag('set', 'user_data', ud);
+                                    var rawEmail = dataObj.email || dataObj.your_email || dataObj.e_mail || dataObj.contact_email || '';
+                                    if (rawEmail) ud.email = String(rawEmail).trim().toLowerCase();
+                                    var rawPhone = dataObj.phone || dataObj.telefoon || dataObj.phone_number || dataObj.telefoonnummer || dataObj.mobiel || dataObj.tel || '';
+                                    if (rawPhone) {{
+                                        var cc = dataObj.country_code ? String(dataObj.country_code).trim() : '';
+                                        var pStr = String(rawPhone).trim();
+                                        if (cc && pStr.charAt(0) !== '+') pStr = cc + pStr;
+                                        var pClean = pStr.replace(/[^\d+]/g, '');
+                                        if (pClean.indexOf('00') === 0) pClean = '+' + pClean.slice(2);
+                                        if (pClean.indexOf('+310') === 0) pClean = '+31' + pClean.slice(4);
+                                        if (pClean.charAt(0) !== '+' && pClean.charAt(0) === '0' && pClean.length >= 10) pClean = '+31' + pClean.slice(1);
+                                        else if (pClean.charAt(0) !== '+' && pClean.length === 8) pClean = '+316' + pClean;
+                                        if (pClean.charAt(0) === '+' && pClean.length >= 10) ud.phone_number = pClean;
+                                    }}
+                                    var fn = String(dataObj.first_name || dataObj.voornaam || '').trim();
+                                    var ln = String(dataObj.last_name || dataObj.achternaam || '').trim();
+                                    if (!fn && !ln) {{
+                                        var fullN = String(dataObj.name || dataObj.naam || dataObj.your_name || dataObj.full_name || '').trim();
+                                        if (fullN) {{
+                                            var nParts = fullN.split(/\s+/).filter(Boolean);
+                                            fn = nParts[0] || '';
+                                            ln = nParts.slice(1).join(' ');
+                                        }}
+                                    }}
+                                    var pc = String(dataObj.postcode || dataObj.postal_code || '').trim();
+                                    if (fn || ln || pc) {{
+                                        ud.address = {{ country: 'NL' }};
+                                        if (fn) ud.address.first_name = fn;
+                                        if (ln) ud.address.last_name = ln;
+                                        if (pc) ud.address.postal_code = pc;
+                                    }}
+                                    if (ud.email || ud.phone_number || ud.address) window.gtag('set', 'user_data', ud);
                                 }}
-                                if (sendTo && typeof window.gtag === 'function') {{
-                                    window.gtag('event', 'conversion', {{ send_to: sendTo }});
+                                if (typeof window.gtag === 'function') {{
+                                    if (evName) {{
+                                        window.gtag('event', evName, {{
+                                            transaction_id: txId,
+                                            value: 1.0,
+                                            currency: 'EUR',
+                                            form_id: String(formId || ''),
+                                            transport_type: 'beacon'
+                                        }});
+                                    }}
+                                    if (sendTo) {{
+                                        var convCfg = {{
+                                            send_to: sendTo,
+                                            value: 1.0,
+                                            currency: 'EUR',
+                                            transaction_id: txId,
+                                            transport_type: 'beacon'
+                                        }};
+                                        if (redir) convCfg.event_callback = doRedirect;
+                                        window.gtag('event', 'conversion', convCfg);
+                                    }}
                                 }}
                                 if (fbqEv && typeof window.fbq === 'function') {{
-                                    window.fbq('track', fbqEv, {{ content_name: evName }});
+                                    String(fbqEv).split(',').forEach(function(part, idx) {{
+                                        var tok = part.trim();
+                                        if (!tok) return;
+                                        var evEid = idx === 0 ? txId : (txId + '_' + tok.replace(/[^a-zA-Z0-9_-]/g, ''));
+                                        if (tok.indexOf('custom:') === 0) {{
+                                            var cName = tok.slice(7).trim();
+                                            if (cName) window.fbq('trackCustom', cName, {{ content_name: evName, currency: 'EUR', value: 1.0 }}, {{ eventID: evEid }});
+                                        }} else {{
+                                            window.fbq('track', tok, {{ content_name: evName, currency: 'EUR', value: 1.0 }}, {{ eventID: evEid }});
+                                        }}
+                                    }});
                                 }}
                                 if (afzLbl && typeof window.afzLead === 'function') {{
                                     window.afzLead(afzLbl, dataObj);
                                 }}
+                                try {{
+                                    window.dispatchEvent(new CustomEvent('daypress:form:success', {{
+                                        detail: {{ form_id: formId, entry_id: payload.entry_id || null, transaction_id: txId, conversion_event: evName, payload: payload, data: dataObj }}
+                                    }}));
+                                }} catch(_) {{}}
                                 form.reset();
                                 var ts = form.querySelector('input[name="_dp_ts"]');
                                 if (ts) ts.value = String(Date.now());
@@ -1642,17 +1717,8 @@ pub fn render_public_form_html_with_instance(
                                     statusEl.style.color = '#10b981';
                                     statusEl.textContent = '✓ ' + (payload.message || statusEl.getAttribute('data-success') || 'Submitted successfully!');
                                 }}
-                                var redir = payload.redirect_url || cfg.redirect_url || (statusEl && statusEl.getAttribute('data-redirect')) || '';
-                                var rMode = cfg.redirect_mode || '';
                                 if (redir) {{
-                                    if (payload.dp_lead && (rMode === 'prg_303' || redir.indexOf('dp_lead=') === -1)) {{
-                                        redir += (redir.indexOf('?') === -1 ? '?' : '&') + 'dp_lead=' + encodeURIComponent(payload.dp_lead);
-                                    }}
-                                    if (rMode === 'prg_303') {{
-                                        window.location.href = redir;
-                                    }} else {{
-                                        setTimeout(function() {{ window.location.href = redir; }}, 350);
-                                    }}
+                                    setTimeout(doRedirect, 450);
                                 }}
                             }} else {{
                                 if (statusEl) {{

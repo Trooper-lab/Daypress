@@ -825,6 +825,69 @@ async fn post_ghl_json(
     }
 }
 
+/// Deletes a LeadConnector v2 contact (`DELETE /contacts/{contact_id}`) using the tenant's
+/// stored encrypted `ghl_api_token` (or form-scoped override). Never exposes secret values.
+pub async fn delete_ghl_contact(
+    db: &Database,
+    form_id: i64,
+    contact_id: &str,
+    opts: GhlClientOptions,
+) -> Result<(bool, Option<u16>, Option<String>), AppError> {
+    let cid = contact_id.trim();
+    if cid.is_empty()
+        || !cid
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(AppError::BadRequest("Invalid CRM contact_id".to_string()));
+    }
+    let form_settings = db
+        .get_form(form_id)?
+        .and_then(|f| serde_json::from_str::<FormSettings>(&f.settings_json).ok())
+        .unwrap_or_default();
+    let api_token_opt = db
+        .get_secret_or_form_override("ghl_api_token", form_id)?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let Some(api_token) = api_token_opt else {
+        return Ok((
+            false,
+            None,
+            Some("ghl_api_token not configured".to_string()),
+        ));
+    };
+    let base_url = resolve_ghl_base_url(&form_settings, opts)?;
+    let client = build_ghl_http_client(opts)?;
+    let api_version = if form_settings.ghl_api_version.trim().is_empty() {
+        DEFAULT_GHL_API_VERSION
+    } else {
+        form_settings.ghl_api_version.trim()
+    };
+    let url = format!("{base_url}/contacts/{cid}");
+    match client
+        .delete(&url)
+        .header("Authorization", format!("Bearer {api_token}"))
+        .header("Version", api_version)
+        .send()
+        .await
+    {
+        Ok(r) => {
+            let status = r.status().as_u16();
+            if (200..300).contains(&status) || status == 404 {
+                Ok((true, Some(status), None))
+            } else {
+                let text = r.text().await.unwrap_or_default();
+                let snippet: String = text.chars().take(300).collect();
+                Ok((false, Some(status), Some(snippet)))
+            }
+        }
+        Err(e) => {
+            let msg: String = e.to_string().chars().take(300).collect();
+            Ok((false, None, Some(msg)))
+        }
+    }
+}
+
 enum UpsertAttemptResult {
     Succeeded {
         status: u16,
