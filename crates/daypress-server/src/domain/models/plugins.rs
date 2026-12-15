@@ -421,6 +421,8 @@ pub struct FormSettings {
     pub ghl_enabled: bool,
     #[serde(default)]
     pub ghl_dry_run: bool,
+    #[serde(default = "default_true_bool")]
+    pub ghl_send_attribution_source: bool,
     #[serde(default = "default_ghl_api_version")]
     pub ghl_api_version: String,
     #[serde(default)]
@@ -501,6 +503,7 @@ impl Default for FormSettings {
             adflow_lead_label: String::new(),
             ghl_enabled: false,
             ghl_dry_run: false,
+            ghl_send_attribution_source: true,
             ghl_api_version: default_ghl_api_version(),
             ghl_static_tags: Vec::new(),
             ghl_tag_rules: Vec::new(),

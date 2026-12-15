@@ -849,10 +849,14 @@ pub fn render_form_builder(
                         <div class="day-card" style="margin-bottom: 0;">
                             <div class="day-card-header">
                                 <h2 class="day-card-title">GoHighLevel (LeadConnector v2) CRM</h2>
-                                <div style="display: flex; gap: 12px; align-items: center;">
+                                <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
                                     <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; cursor: pointer;">
                                         <input type="checkbox" id="form_ghl_enabled" {ghl_enabled_checked} onchange="dpfMarkDirty()" />
                                         <span>Sync Leads</span>
+                                    </label>
+                                    <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer;" title="Include native LeadConnector v2 attributionSource (UTMs, gclid, fbclid, url, referrer) in contact upserts">
+                                        <input type="checkbox" id="form_ghl_send_attribution_source" {ghl_send_attribution_source_checked} onchange="dpfMarkDirty()" />
+                                        <span>Attribution Source</span>
                                     </label>
                                     <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer;">
                                         <input type="checkbox" id="form_ghl_dry_run" {ghl_dry_run_checked} onchange="dpfMarkDirty()" />
@@ -1110,6 +1114,11 @@ pub fn render_form_builder(
         ghl_creds_note_cls = ghl_creds_note_cls,
         ghl_creds_note_text = ghl_creds_note_text,
         ghl_enabled_checked = if parsed_settings.ghl_enabled {
+            "checked"
+        } else {
+            ""
+        },
+        ghl_send_attribution_source_checked = if parsed_settings.ghl_send_attribution_source {
             "checked"
         } else {
             ""

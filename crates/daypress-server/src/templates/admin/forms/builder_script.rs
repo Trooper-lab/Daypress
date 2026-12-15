@@ -2041,6 +2041,7 @@ pub fn render_builder_script(
             fbq_event_name: (document.getElementById('form_fbq_event_name')?.value || '').trim(),
             adflow_lead_label: (document.getElementById('form_adflow_lead_label')?.value || '').trim(),
             ghl_enabled: !!document.getElementById('form_ghl_enabled')?.checked,
+            ghl_send_attribution_source: document.getElementById('form_ghl_send_attribution_source')?.checked !== false,
             ghl_dry_run: !!document.getElementById('form_ghl_dry_run')?.checked,
             ghl_api_version: (document.getElementById('form_ghl_api_version')?.value || '').trim() || '2021-07-28',
             ghl_static_tags,

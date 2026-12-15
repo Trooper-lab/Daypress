@@ -2,8 +2,10 @@
 //!
 //! Handles SSRF-safe HTTP dispatch, dry-run payload capture, LeadConnector v2
 //! `POST /contacts/upsert` mapping (standard fields, dynamic tags, customFields by
-//! `key` or `id`), automatic `400`/`422` minimal-payload fallback, structured
-//! `POST /contacts/{contact_id}/notes` follow-up, and retry-queue execution.
+//! `key` or `id`, native `attributionSource`), automatic `400`/`422` tiered fallback
+//! (surgical `attributionSource` strip preserving `customFields`, then minimal-payload
+//! fallback), structured `POST /contacts/{contact_id}/notes` follow-up, and retry-queue
+//! execution.
 
 use crate::adapters::database::crm_sync::CrmSyncJob;
 use crate::db::Database;
@@ -663,11 +665,119 @@ pub fn build_ghl_upsert_payload(
         payload.insert("customFields".to_string(), Value::Array(custom_fields));
     }
 
+    // 5. Native LeadConnector v2 `attributionSource` (enabled by default; safely stripped on 400/422 fallback)
+    if form_settings.ghl_send_attribution_source {
+        if let Some(attr_source) = build_ghl_attribution_source(attribution, data_map, source_url) {
+            payload.insert("attributionSource".to_string(), attr_source);
+        }
+    }
+
     Value::Object(payload)
 }
 
-/// Strips `customFields` and non-minimal properties for automatic `400`/`422` fallback,
-/// returning `(minimal_payload, dropped_custom_fields)`.
+/// Builds a LeadConnector v2 `attributionSource` object from captured attribution metadata
+/// and submission URL. Returns `None` when neither attribution signals nor a non-empty URL
+/// are available so empty objects are never sent.
+pub fn build_ghl_attribution_source(
+    attribution: &Map<String, Value>,
+    data_map: &Map<String, Value>,
+    source_url: &str,
+) -> Option<Value> {
+    let mut attr_src = Map::new();
+
+    // Prefer full landing URL (typically `https://...` with UTMs/click IDs), then an absolute
+    // request `source_url`, then captured `_source_url`, then any non-empty `source_url`.
+    let trimmed_source = source_url.trim();
+    let abs_source =
+        if trimmed_source.starts_with("https://") || trimmed_source.starts_with("http://") {
+            Some(trimmed_source.to_string())
+        } else {
+            None
+        };
+    let fallback_source = if trimmed_source.is_empty() {
+        None
+    } else {
+        Some(trimmed_source.to_string())
+    };
+    let resolved_url = lookup_attr_value(attribution, data_map, "landing_url")
+        .or(abs_source)
+        .or_else(|| lookup_attr_value(attribution, data_map, "source_url"))
+        .or(fallback_source);
+    if let Some(u) = resolved_url {
+        attr_src.insert("url".to_string(), Value::String(u));
+    }
+
+    if let Some(v) = lookup_attr_value(attribution, data_map, "utm_source") {
+        attr_src.insert("utmSource".to_string(), Value::String(v));
+    }
+    if let Some(v) = lookup_attr_value(attribution, data_map, "utm_medium") {
+        attr_src.insert("utmMedium".to_string(), Value::String(v));
+    }
+    if let Some(v) = lookup_attr_value(attribution, data_map, "utm_campaign") {
+        // LeadConnector v2 documents `campaign` in `AttributionSource` while integrations also
+        // read `utmCampaign`; populate both when `utm_campaign` is captured.
+        attr_src.insert("campaign".to_string(), Value::String(v.clone()));
+        attr_src.insert("utmCampaign".to_string(), Value::String(v));
+    }
+    if let Some(v) = lookup_attr_value(attribution, data_map, "utm_content") {
+        attr_src.insert("utmContent".to_string(), Value::String(v));
+    }
+    if let Some(v) = lookup_attr_value(attribution, data_map, "utm_term") {
+        attr_src.insert("utmTerm".to_string(), Value::String(v));
+    }
+    if let Some(v) = lookup_attr_value(attribution, data_map, "gclid") {
+        attr_src.insert("gclid".to_string(), Value::String(v));
+    }
+    if let Some(v) = lookup_attr_value(attribution, data_map, "fbclid") {
+        attr_src.insert("fbclid".to_string(), Value::String(v));
+    }
+    if let Some(v) = lookup_attr_value(attribution, data_map, "msclkid") {
+        // LeadConnector v2 `AttributionSource` schema spells Microsoft Click ID as `msclikid`.
+        attr_src.insert("msclikid".to_string(), Value::String(v));
+    }
+    if let Some(v) = lookup_attr_value(attribution, data_map, "referrer") {
+        attr_src.insert("referrer".to_string(), Value::String(v));
+    }
+    if let Some(v) = lookup_attr_value(attribution, data_map, "attribution_channel") {
+        attr_src.insert("sessionSource".to_string(), Value::String(v));
+    }
+
+    if attr_src.is_empty() {
+        None
+    } else {
+        Some(Value::Object(attr_src))
+    }
+}
+
+/// Returns a clone of `full_payload` with only `attributionSource` removed, or `None`
+/// if `attributionSource` is not present.
+fn build_payload_without_attribution_source(full_payload: &Value) -> Option<Value> {
+    let obj = full_payload.as_object()?;
+    if !obj.contains_key("attributionSource") {
+        return None;
+    }
+    let mut stripped = obj.clone();
+    stripped.remove("attributionSource");
+    Some(Value::Object(stripped))
+}
+
+/// Detects whether a GHL `400`/`422` validation response specifically rejected the
+/// `attributionSource` object or one of its properties.
+fn is_attribution_source_rejection(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    lower.contains("attributionsource")
+        || lower.contains("attribution_source")
+        || lower.contains("utmsource")
+        || lower.contains("utmmedium")
+        || lower.contains("utmcampaign")
+        || lower.contains("utmcontent")
+        || lower.contains("utmterm")
+        || lower.contains("sessionsource")
+        || lower.contains("msclikid")
+}
+
+/// Strips `customFields`, `attributionSource`, and non-minimal properties for automatic
+/// `400`/`422` fallback, returning `(minimal_payload, dropped_custom_fields)`.
 pub fn build_minimal_fallback_payload(full_payload: &Value) -> (Value, Vec<Value>) {
     let mut minimal = Map::new();
     let mut dropped = Vec::new();
@@ -920,7 +1030,72 @@ async fn send_upsert_with_fallback(
             used_minimal_fallback: false,
             dropped_custom_fields: Vec::new(),
         },
-        HttpPostOutcome::HttpError { status, body: _ } if status == 400 || status == 422 => {
+        HttpPostOutcome::HttpError { status, body } if status == 400 || status == 422 => {
+            // Tier 1 surgical fallback: if GHL rejected `attributionSource` specifically,
+            // strip ONLY `attributionSource` first so `customFields` and all standard fields
+            // (`companyName`, `city`, `postalCode`, etc.) are preserved intact.
+            if is_attribution_source_rejection(&body) {
+                if let Some(without_attr) = build_payload_without_attribution_source(full_payload) {
+                    tracing::warn!(
+                        http_status = status,
+                        "GHL upsert rejected attributionSource; retrying without attributionSource while preserving customFields"
+                    );
+                    match post_ghl_json(client, &upsert_url, api_token, api_version, &without_attr)
+                        .await
+                    {
+                        HttpPostOutcome::Success {
+                            status: retry_status,
+                            json,
+                        } => {
+                            return UpsertAttemptResult::Succeeded {
+                                status: retry_status,
+                                contact_id: extract_contact_id(&json),
+                                used_minimal_fallback: false,
+                                dropped_custom_fields: Vec::new(),
+                            };
+                        }
+                        HttpPostOutcome::HttpError {
+                            status: retry_status,
+                            body: retry_body,
+                        } if retry_status == 400 || retry_status == 422 => {
+                            tracing::warn!(
+                                http_status = retry_status,
+                                body = %retry_body,
+                                "GHL upsert without attributionSource also returned 400/422; falling back to minimal payload"
+                            );
+                        }
+                        HttpPostOutcome::HttpError {
+                            status: retry_status,
+                            body: retry_body,
+                        } => {
+                            let msg = format!(
+                                "GHL upsert retry without attributionSource HTTP {retry_status}: {retry_body}"
+                            );
+                            return if is_transient_http_status(retry_status) {
+                                UpsertAttemptResult::TransientFailure {
+                                    http_status: Some(retry_status as i64),
+                                    error: msg,
+                                }
+                            } else {
+                                UpsertAttemptResult::PermanentFailure {
+                                    http_status: Some(retry_status as i64),
+                                    error: msg,
+                                }
+                            };
+                        }
+                        HttpPostOutcome::NetworkError(e) => {
+                            return UpsertAttemptResult::TransientFailure {
+                                http_status: None,
+                                error: format!(
+                                    "GHL upsert retry without attributionSource network error: {e}"
+                                ),
+                            };
+                        }
+                    }
+                }
+            }
+
+            // Tier 2 minimal fallback: omits `customFields`, `attributionSource`, and non-minimal fields.
             let (minimal_payload, dropped) = build_minimal_fallback_payload(full_payload);
             match post_ghl_json(
                 client,
@@ -1720,11 +1895,164 @@ mod tests {
             .iter()
             .any(|c| c["id"] == "cf_lead_score_1" && c["value"] == "8"));
 
-        // Minimal fallback omits customFields and returns dropped fields for the note
+        // Minimal fallback omits customFields and attributionSource and returns dropped fields for the note
+        assert_eq!(
+            payload["attributionSource"]["url"],
+            "https://example.nl/zonnepanelen-advies?gclid=GCLID-XYZ"
+        );
+        assert_eq!(payload["attributionSource"]["gclid"], "GCLID-XYZ");
+        assert_eq!(payload["attributionSource"]["utmCampaign"], "nl_solar_q4");
+        assert_eq!(payload["attributionSource"]["campaign"], "nl_solar_q4");
+        assert_eq!(payload["attributionSource"]["sessionSource"], "Google Ads");
+
         let (minimal, dropped) = build_minimal_fallback_payload(&payload);
         assert!(minimal.get("customFields").is_none());
+        assert!(minimal.get("attributionSource").is_none());
         assert_eq!(minimal["email"], "sanne@example.nl");
         assert_eq!(dropped.len(), 4);
+    }
+
+    #[test]
+    fn test_build_ghl_attribution_source_fields_precedence_and_opt_out() {
+        let form_rec = DaypressForm {
+            id: 11,
+            title: "Offerte".to_string(),
+            schema_json: "[]".to_string(),
+            settings_json: "{}".to_string(),
+            created_at: String::new(),
+            updated_at: String::new(),
+        };
+        let mut data = Map::new();
+        data.insert(
+            "email".to_string(),
+            Value::String("lead@example.nl".to_string()),
+        );
+
+        // 1. Empty attribution + empty source_url -> no attributionSource object at all
+        let empty_attr = Map::new();
+        let p_empty = build_ghl_upsert_payload(
+            "loc_1",
+            &form_rec,
+            &[],
+            &FormSettings::default(),
+            &data,
+            &empty_attr,
+            None,
+            "",
+        );
+        assert!(p_empty.get("attributionSource").is_none());
+
+        // 2. Full attribution fields + landing_url precedence over relative _source_url
+        let mut attr = Map::new();
+        attr.insert(
+            "_utm_source".to_string(),
+            Value::String("google".to_string()),
+        );
+        attr.insert("_utm_medium".to_string(), Value::String("cpc".to_string()));
+        attr.insert(
+            "_utm_campaign".to_string(),
+            Value::String("nl_brand_2026".to_string()),
+        );
+        attr.insert(
+            "_utm_content".to_string(),
+            Value::String("rsa_variant_a".to_string()),
+        );
+        attr.insert(
+            "_utm_term".to_string(),
+            Value::String("thuisbatterij kopen".to_string()),
+        );
+        attr.insert("_gclid".to_string(), Value::String("GCLID_999".to_string()));
+        attr.insert(
+            "_fbclid".to_string(),
+            Value::String("FBCLID_888".to_string()),
+        );
+        attr.insert(
+            "_msclkid".to_string(),
+            Value::String("MSCLK_777".to_string()),
+        );
+        attr.insert(
+            "_landing_url".to_string(),
+            Value::String("https://klant.nl/lp?utm_source=google&gclid=GCLID_999".to_string()),
+        );
+        attr.insert(
+            "_source_url".to_string(),
+            Value::String("/lp?utm_source=google".to_string()),
+        );
+        attr.insert(
+            "_referrer".to_string(),
+            Value::String("https://www.google.com/".to_string()),
+        );
+        attr.insert(
+            "_attribution_channel".to_string(),
+            Value::String("Google Ads".to_string()),
+        );
+
+        let p_full = build_ghl_upsert_payload(
+            "loc_1",
+            &form_rec,
+            &[],
+            &FormSettings::default(),
+            &data,
+            &attr,
+            None,
+            "https://klant.nl/offerte",
+        );
+        let src = p_full["attributionSource"]
+            .as_object()
+            .expect("attributionSource must be present by default");
+        assert_eq!(
+            src["url"],
+            "https://klant.nl/lp?utm_source=google&gclid=GCLID_999"
+        );
+        assert_eq!(src["utmSource"], "google");
+        assert_eq!(src["utmMedium"], "cpc");
+        assert_eq!(src["utmCampaign"], "nl_brand_2026");
+        assert_eq!(src["campaign"], "nl_brand_2026");
+        assert_eq!(src["utmContent"], "rsa_variant_a");
+        assert_eq!(src["utmTerm"], "thuisbatterij kopen");
+        assert_eq!(src["gclid"], "GCLID_999");
+        assert_eq!(src["fbclid"], "FBCLID_888");
+        assert_eq!(src["msclikid"], "MSCLK_777");
+        assert_eq!(src["referrer"], "https://www.google.com/");
+        assert_eq!(src["sessionSource"], "Google Ads");
+
+        // 3. Without _landing_url, absolute source_url wins over relative _source_url
+        let mut attr_rel = Map::new();
+        attr_rel.insert(
+            "_source_url".to_string(),
+            Value::String("/offerte".to_string()),
+        );
+        let p_abs = build_ghl_upsert_payload(
+            "loc_1",
+            &form_rec,
+            &[],
+            &FormSettings::default(),
+            &data,
+            &attr_rel,
+            None,
+            "https://klant.nl/offerte",
+        );
+        assert_eq!(
+            p_abs["attributionSource"]["url"],
+            "https://klant.nl/offerte"
+        );
+
+        // 4. Opt-out flag suppresses attributionSource completely
+        let opt_out = FormSettings {
+            ghl_send_attribution_source: false,
+            ..Default::default()
+        };
+        let p_off = build_ghl_upsert_payload(
+            "loc_1",
+            &form_rec,
+            &[],
+            &opt_out,
+            &data,
+            &attr,
+            None,
+            "https://klant.nl/offerte",
+        );
+        assert!(p_off.get("attributionSource").is_none());
     }
 
     #[derive(Clone)]
@@ -1772,6 +2100,63 @@ mod tests {
 
             let mode = st.mode.lock().unwrap().clone();
             match mode.as_str() {
+                "reject_attribution_source_422" => {
+                    if body.get("attributionSource").is_some() {
+                        (
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            Json(serde_json::json!({
+                                "statusCode": 422,
+                                "message": ["property attributionSource should not exist"]
+                            })),
+                        )
+                    } else {
+                        (
+                            StatusCode::OK,
+                            Json(
+                                serde_json::json!({ "contact": { "id": "ghl_contact_no_attr_1" } }),
+                            ),
+                        )
+                    }
+                }
+                "reject_attr_and_custom_fields_422" => {
+                    if body.get("attributionSource").is_some() {
+                        (
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            Json(serde_json::json!({
+                                "statusCode": 422,
+                                "message": ["property attributionSource should not exist"]
+                            })),
+                        )
+                    } else if body.get("customFields").is_some() {
+                        (
+                            StatusCode::UNPROCESSABLE_ENTITY,
+                            Json(serde_json::json!({ "message": "Invalid customFields" })),
+                        )
+                    } else {
+                        (
+                            StatusCode::OK,
+                            Json(
+                                serde_json::json!({ "contact": { "id": "ghl_contact_minimal_2" } }),
+                            ),
+                        )
+                    }
+                }
+                "reject_attr_generic_400" => {
+                    if body.get("attributionSource").is_some() || body.get("customFields").is_some()
+                    {
+                        (
+                            StatusCode::BAD_REQUEST,
+                            Json(serde_json::json!({ "message": "Bad request payload" })),
+                        )
+                    } else {
+                        (
+                            StatusCode::OK,
+                            Json(
+                                serde_json::json!({ "contact": { "id": "ghl_contact_minimal_400" } }),
+                            ),
+                        )
+                    }
+                }
                 "reject_custom_fields_422" => {
                     if body.get("customFields").is_some() {
                         (
@@ -2019,6 +2404,236 @@ mod tests {
         let dry_jobs = db.list_crm_sync_jobs(Some(e4), None, 10).unwrap();
         assert_eq!(dry_jobs.len(), 1);
         assert!(dry_jobs[0].dry_run);
+
+        srv.abort();
+    }
+
+    #[tokio::test]
+    async fn test_ghl_attribution_source_dispatch_and_tiered_400_422_fallback() {
+        let db = Database::new_in_memory().expect("in-memory db");
+        db.set_secret("ghl_location_id", "loc_attr_1").unwrap();
+        db.set_secret("ghl_api_token", "pit-attr-token").unwrap();
+
+        let (base_url, mock_state, srv) = spawn_mock_ghl_server("ok").await;
+        let opts = GhlClientOptions {
+            allow_loopback: true,
+        };
+
+        let fields = vec![FormFieldSchema {
+            name: "woning".to_string(),
+            label: "Woning".to_string(),
+            ghl_custom_field_key: "contact.woning".to_string(),
+            ..Default::default()
+        }];
+        let settings = FormSettings {
+            ghl_enabled: true,
+            ghl_base_url_override: Some(base_url.clone()),
+            ghl_static_tags: vec!["WebLead".to_string()],
+            ..Default::default()
+        };
+        let form_id = db
+            .save_form_record(&crate::models::CreateFormRequest {
+                id: None,
+                title: "Attr Source Form".to_string(),
+                fields: fields.clone(),
+                settings: settings.clone(),
+            })
+            .unwrap();
+        let form_rec = db.get_form(form_id).unwrap().unwrap();
+
+        let mut data = Map::new();
+        data.insert("name".to_string(), Value::String("Eva Klant".to_string()));
+        data.insert(
+            "email".to_string(),
+            Value::String("eva@example.nl".to_string()),
+        );
+        data.insert("bedrijf".to_string(), Value::String("Zon BV".to_string()));
+        data.insert(
+            "woning".to_string(),
+            Value::String("Vrijstaand".to_string()),
+        );
+
+        let mut attr = Map::new();
+        attr.insert(
+            "_utm_source".to_string(),
+            Value::String("google".to_string()),
+        );
+        attr.insert("_utm_medium".to_string(), Value::String("cpc".to_string()));
+        attr.insert(
+            "_utm_campaign".to_string(),
+            Value::String("zon_q4".to_string()),
+        );
+        attr.insert(
+            "_gclid".to_string(),
+            Value::String("GCLID-LIVE-1".to_string()),
+        );
+        attr.insert(
+            "_landing_url".to_string(),
+            Value::String("https://zon.nl/advies?utm_source=google&gclid=GCLID-LIVE-1".to_string()),
+        );
+        attr.insert(
+            "_referrer".to_string(),
+            Value::String("https://www.google.nl/".to_string()),
+        );
+        attr.insert(
+            "_attribution_channel".to_string(),
+            Value::String("Google Ads".to_string()),
+        );
+
+        // 1. Happy path: attributionSource sent on first POST /contacts/upsert
+        let e1 = db
+            .submit_form_entry(form_id, r#"{"email":"eva@example.nl"}"#, "a1", "ua")
+            .unwrap();
+        let r1 = dispatch_ghl_job_with_options(
+            &db,
+            &form_rec,
+            &fields,
+            &settings,
+            e1,
+            &data,
+            &attr,
+            Some(8),
+            "https://zon.nl/advies",
+            opts,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r1.crm_status, "synced");
+        assert!(!r1.used_minimal_fallback);
+        {
+            let reqs = mock_state.requests.lock().unwrap();
+            assert_eq!(reqs.len(), 2);
+            assert_eq!(reqs[0].3["attributionSource"]["utmSource"], "google");
+            assert_eq!(reqs[0].3["attributionSource"]["gclid"], "GCLID-LIVE-1");
+            assert_eq!(reqs[0].3["attributionSource"]["utmCampaign"], "zon_q4");
+            assert_eq!(reqs[0].3["companyName"], "Zon BV");
+            assert!(reqs[0].3.get("customFields").is_some());
+        }
+
+        // 2. Tier 1 surgical 422 fallback: GHL rejects attributionSource -> retries without
+        //    attributionSource while PRESERVING customFields and companyName!
+        mock_state.requests.lock().unwrap().clear();
+        *mock_state.mode.lock().unwrap() = "reject_attribution_source_422".to_string();
+        let e2 = db
+            .submit_form_entry(form_id, r#"{"email":"eva@example.nl"}"#, "a2", "ua")
+            .unwrap();
+        let r2 = dispatch_ghl_job_with_options(
+            &db,
+            &form_rec,
+            &fields,
+            &settings,
+            e2,
+            &data,
+            &attr,
+            Some(8),
+            "https://zon.nl/advies",
+            opts,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r2.crm_status, "synced");
+        assert_eq!(r2.contact_id.as_deref(), Some("ghl_contact_no_attr_1"));
+        assert!(!r2.used_minimal_fallback);
+        assert!(r2.dropped_custom_fields.is_empty());
+        {
+            let reqs = mock_state.requests.lock().unwrap();
+            assert_eq!(reqs.len(), 3); // full (422) -> without attributionSource (200) -> note (201)
+            assert!(reqs[0].3.get("attributionSource").is_some());
+            assert!(reqs[1].3.get("attributionSource").is_none());
+            assert!(reqs[1].3.get("customFields").is_some());
+            assert_eq!(reqs[1].3["companyName"], "Zon BV");
+        }
+
+        // 3. Tier 1 -> Tier 2 cascade: GHL rejects attributionSource AND THEN rejects customFields
+        mock_state.requests.lock().unwrap().clear();
+        *mock_state.mode.lock().unwrap() = "reject_attr_and_custom_fields_422".to_string();
+        let e3 = db
+            .submit_form_entry(form_id, r#"{"email":"eva@example.nl"}"#, "a3", "ua")
+            .unwrap();
+        let r3 = dispatch_ghl_job_with_options(
+            &db,
+            &form_rec,
+            &fields,
+            &settings,
+            e3,
+            &data,
+            &attr,
+            Some(8),
+            "https://zon.nl/advies",
+            opts,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r3.crm_status, "synced");
+        assert_eq!(r3.contact_id.as_deref(), Some("ghl_contact_minimal_2"));
+        assert!(r3.used_minimal_fallback);
+        assert_eq!(r3.dropped_custom_fields.len(), 1);
+        {
+            let reqs = mock_state.requests.lock().unwrap();
+            assert_eq!(reqs.len(), 4); // full (422) -> no attr (422) -> minimal (200) -> note (201)
+            assert!(reqs[2].3.get("attributionSource").is_none());
+            assert!(reqs[2].3.get("customFields").is_none());
+            let note_body = reqs[3].3["body"].as_str().unwrap();
+            assert!(note_body.contains("contact.woning: Vrijstaand"));
+            assert!(note_body.contains("GCLID-LIVE-1"));
+        }
+
+        // 4. Generic 400 fallback: immediately drops attributionSource + customFields to minimal payload
+        mock_state.requests.lock().unwrap().clear();
+        *mock_state.mode.lock().unwrap() = "reject_attr_generic_400".to_string();
+        let e4 = db
+            .submit_form_entry(form_id, r#"{"email":"eva@example.nl"}"#, "a4", "ua")
+            .unwrap();
+        let r4 = dispatch_ghl_job_with_options(
+            &db,
+            &form_rec,
+            &fields,
+            &settings,
+            e4,
+            &data,
+            &attr,
+            Some(8),
+            "https://zon.nl/advies",
+            opts,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r4.crm_status, "synced");
+        assert_eq!(r4.contact_id.as_deref(), Some("ghl_contact_minimal_400"));
+        assert!(r4.used_minimal_fallback);
+        {
+            let reqs = mock_state.requests.lock().unwrap();
+            assert_eq!(reqs.len(), 3); // full (400) -> minimal (200) -> note (201)
+            assert!(reqs[1].3.get("attributionSource").is_none());
+            assert!(reqs[1].3.get("customFields").is_none());
+        }
+
+        // 5. Dry-run captures full attributionSource with zero HTTP calls
+        mock_state.requests.lock().unwrap().clear();
+        let mut dry = settings.clone();
+        dry.ghl_dry_run = true;
+        let e5 = db
+            .submit_form_entry(form_id, r#"{"email":"eva@example.nl"}"#, "a5", "ua")
+            .unwrap();
+        let r5 = dispatch_ghl_job_with_options(
+            &db,
+            &form_rec,
+            &fields,
+            &dry,
+            e5,
+            &data,
+            &attr,
+            Some(8),
+            "https://zon.nl/advies",
+            opts,
+        )
+        .await
+        .unwrap();
+        assert_eq!(r5.crm_status, "dry_run");
+        let dry_upsert = r5.dry_run_upsert_payload.expect("dry_run upsert payload");
+        assert_eq!(dry_upsert["attributionSource"]["utmSource"], "google");
+        assert_eq!(dry_upsert["attributionSource"]["gclid"], "GCLID-LIVE-1");
+        assert!(mock_state.requests.lock().unwrap().is_empty());
 
         srv.abort();
     }
