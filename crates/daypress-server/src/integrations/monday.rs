@@ -10,9 +10,7 @@
 use crate::adapters::database::crm_sync::CrmSyncJob;
 use crate::db::Database;
 use crate::errors::AppError;
-use crate::models::{
-    DaypressForm, FormFieldSchema, FormSettings, MondayColumnMapping,
-};
+use crate::models::{DaypressForm, FormFieldSchema, FormSettings, MondayColumnMapping};
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -277,9 +275,7 @@ fn format_phone_with_prefix(raw: &str, field_opt: Option<&FormFieldSchema>) -> S
                 .chars()
                 .filter(|c| !c.is_whitespace() && *c != '-')
                 .collect();
-            if !compact.starts_with('+')
-                && !compact.starts_with(addon)
-                && !compact.starts_with('0')
+            if !compact.starts_with('+') && !compact.starts_with(addon) && !compact.starts_with('0')
             {
                 return format!("{addon}{compact}");
             }
@@ -530,14 +526,13 @@ pub fn format_monday_column_value(
             }
         }
         "link" => {
-            let normalized =
-                if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-                    trimmed.to_string()
-                } else if trimmed.contains('.') && !trimmed.contains(' ') {
-                    format!("https://{trimmed}")
-                } else {
-                    return None;
-                };
+            let normalized = if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+                trimmed.to_string()
+            } else if trimmed.contains('.') && !trimmed.contains(' ') {
+                format!("https://{trimmed}")
+            } else {
+                return None;
+            };
             if reqwest::Url::parse(&normalized).is_ok() {
                 Some(serde_json::json!({ "url": normalized, "text": trimmed }))
             } else {
@@ -546,7 +541,10 @@ pub fn format_monday_column_value(
         }
         "checkbox" => {
             let lower = trimmed.to_ascii_lowercase();
-            if matches!(lower.as_str(), "true" | "1" | "yes" | "on" | "ja" | "checked") {
+            if matches!(
+                lower.as_str(),
+                "true" | "1" | "yes" | "on" | "ja" | "checked"
+            ) {
                 Some(serde_json::json!({ "checked": "true" }))
             } else {
                 None
@@ -976,10 +974,7 @@ fn extract_graphql_error_message(json: &Value) -> Option<String> {
     }
     if let Some(err_msg) = json.get("error_message").and_then(Value::as_str) {
         if !err_msg.trim().is_empty() {
-            let code = json
-                .get("error_code")
-                .and_then(Value::as_str)
-                .unwrap_or("");
+            let code = json.get("error_code").and_then(Value::as_str).unwrap_or("");
             let combined = if code.is_empty() {
                 err_msg.to_string()
             } else {
@@ -1013,7 +1008,10 @@ async fn post_monday_graphql(
         Err(e) => {
             return MondayGraphqlOutcome::TransientError {
                 http_status: None,
-                error: format!("Monday.com network error: {}", truncate_utf8(&e.to_string(), 400)),
+                error: format!(
+                    "Monday.com network error: {}",
+                    truncate_utf8(&e.to_string(), 400)
+                ),
             };
         }
     };
@@ -1280,7 +1278,10 @@ pub async fn dispatch_monday_job_with_options(
         );
         let update_payload = if form_settings.monday_create_update_note {
             let body = build_monday_update_body(&update_context, &Map::new());
-            Some(build_monday_create_update_request("<dry_run_item_id>", &body))
+            Some(build_monday_create_update_request(
+                "<dry_run_item_id>",
+                &body,
+            ))
         } else {
             None
         };
@@ -1456,10 +1457,9 @@ pub async fn dispatch_monday_job_with_options(
                             });
                         }
                         MondayGraphqlOutcome::TransientError { http_status, error } => {
-                            let payload_str = serde_json::to_string(
-                                &serde_json::json!({ "body": update_body }),
-                            )
-                            .unwrap_or_else(|_| "{}".to_string());
+                            let payload_str =
+                                serde_json::to_string(&serde_json::json!({ "body": update_body }))
+                                    .unwrap_or_else(|_| "{}".to_string());
                             let _ = db.enqueue_crm_sync_job(
                                 MONDAY_PROVIDER_NAME,
                                 entry_id,
@@ -1539,7 +1539,8 @@ pub async fn dispatch_monday_job_with_options(
             );
             if !form_settings.ghl_enabled {
                 let ref_id = item_id.as_deref().map(|id| format!("monday:{id}"));
-                let _ = db.update_form_entry_crm_status(entry_id, "synced", ref_id.as_deref(), None);
+                let _ =
+                    db.update_form_entry_crm_status(entry_id, "synced", ref_id.as_deref(), None);
             }
             Ok(MondaySyncOutcome {
                 crm_status: "synced".to_string(),
@@ -2102,7 +2103,10 @@ pub async fn handle_monday_mcp_action(db: &Database, args: &Value) -> Result<Val
         .unwrap_or("status")
         .trim()
         .to_ascii_lowercase();
-    let form_id = args.get("form_id").and_then(Value::as_i64).filter(|&i| i > 0);
+    let form_id = args
+        .get("form_id")
+        .and_then(Value::as_i64)
+        .filter(|&i| i > 0);
     let api_version_override = args
         .get("api_version")
         .and_then(Value::as_str)
@@ -2397,16 +2401,27 @@ mod tests {
 
     #[test]
     fn test_monday_ssrf_and_board_id_validation() {
-        let mut settings = FormSettings::default();
-        settings.monday_api_url_override = Some("http://127.0.0.1:9999/v2".to_string());
+        let settings = FormSettings {
+            monday_api_url_override: Some("http://127.0.0.1:9999/v2".to_string()),
+            ..FormSettings::default()
+        };
         assert!(
-            resolve_monday_api_url(&settings, MondayClientOptions { allow_loopback: false })
-                .is_err(),
+            resolve_monday_api_url(
+                &settings,
+                MondayClientOptions {
+                    allow_loopback: false
+                }
+            )
+            .is_err(),
             "Loopback URL must be blocked by SSRF guard in production mode"
         );
-        assert!(
-            resolve_monday_api_url(&settings, MondayClientOptions { allow_loopback: true }).is_ok()
-        );
+        assert!(resolve_monday_api_url(
+            &settings,
+            MondayClientOptions {
+                allow_loopback: true
+            }
+        )
+        .is_ok());
 
         assert!(sanitize_monday_board_id("1234567890").is_ok());
         assert!(sanitize_monday_board_id("").is_err());
@@ -2474,7 +2489,10 @@ mod tests {
             Value::String("Regel 1\nRegel 2 \"quote\"".to_string()),
         );
         let mut attr = Map::new();
-        attr.insert("_utm_campaign".to_string(), Value::String("winter_2026".to_string()));
+        attr.insert(
+            "_utm_campaign".to_string(),
+            Value::String("winter_2026".to_string()),
+        );
 
         let cols = build_monday_column_values(
             &fields,
@@ -2495,7 +2513,8 @@ mod tests {
             "https://example.nl/offerte",
             "2026-12-21 10:00:00 UTC",
         );
-        let req = build_monday_create_item_request("987654321", Some("topics"), &item_name, &cols, true);
+        let req =
+            build_monday_create_item_request("987654321", Some("topics"), &item_name, &cols, true);
 
         // User input must NEVER appear in the GraphQL query text itself
         let q = req["query"].as_str().unwrap();
@@ -2508,7 +2527,10 @@ mod tests {
         let vars = &req["variables"];
         assert_eq!(vars["boardId"], "987654321");
         assert_eq!(vars["groupId"], "topics");
-        assert_eq!(vars["itemName"], "Jan \"de Vries\" ) { delete_board } — Zon & Co");
+        assert_eq!(
+            vars["itemName"],
+            "Jan \"de Vries\" ) { delete_board } — Zon & Co"
+        );
         let parsed_cols: Value =
             serde_json::from_str(vars["columnValues"].as_str().unwrap()).unwrap();
         assert_eq!(parsed_cols["email_mk1"]["email"], "jan@zon.nl");
@@ -2601,7 +2623,9 @@ mod tests {
             axum::serve(listener, app).await.unwrap();
         });
         let mock_url = format!("http://{addr}/v2");
-        let opts = MondayClientOptions { allow_loopback: true };
+        let opts = MondayClientOptions {
+            allow_loopback: true,
+        };
 
         let fields = vec![FormFieldSchema {
             name: "email".to_string(),
@@ -2629,12 +2653,20 @@ mod tests {
 
         let mut data = Map::new();
         data.insert("name".to_string(), Value::String("Piet Jansen".to_string()));
-        data.insert("email".to_string(), Value::String("piet@jansen.nl".to_string()));
+        data.insert(
+            "email".to_string(),
+            Value::String("piet@jansen.nl".to_string()),
+        );
         let attr = Map::new();
 
         // 1. Live success (create_item + create_update)
         let e1 = db
-            .submit_form_entry(form_id, r#"{"name":"Piet Jansen","email":"piet@jansen.nl"}"#, "h", "ua")
+            .submit_form_entry(
+                form_id,
+                r#"{"name":"Piet Jansen","email":"piet@jansen.nl"}"#,
+                "h",
+                "ua",
+            )
             .unwrap();
         let out1 = dispatch_monday_job_with_options(
             &db,
@@ -2661,7 +2693,12 @@ mod tests {
         *mode.lock().unwrap() = "column_error_then_ok".to_string();
         captured.lock().unwrap().clear();
         let e2 = db
-            .submit_form_entry(form_id, r#"{"name":"Piet Jansen","email":"piet@jansen.nl"}"#, "h", "ua")
+            .submit_form_entry(
+                form_id,
+                r#"{"name":"Piet Jansen","email":"piet@jansen.nl"}"#,
+                "h",
+                "ua",
+            )
             .unwrap();
         let out2 = dispatch_monday_job_with_options(
             &db,
@@ -2697,7 +2734,12 @@ mod tests {
         *mode.lock().unwrap() = "transient_once".to_string();
         call_counter.store(0, Ordering::SeqCst);
         let e3 = db
-            .submit_form_entry(form_id, r#"{"name":"Piet Jansen","email":"piet@jansen.nl"}"#, "h", "ua")
+            .submit_form_entry(
+                form_id,
+                r#"{"name":"Piet Jansen","email":"piet@jansen.nl"}"#,
+                "h",
+                "ua",
+            )
             .unwrap();
         let out3 = dispatch_monday_job_with_options(
             &db,
@@ -2725,7 +2767,9 @@ mod tests {
         let processed = crate::adapters::database::crm_sync::process_due_crm_sync_jobs_once(
             &db,
             10,
-            crate::integrations::ghl::GhlClientOptions { allow_loopback: true },
+            crate::integrations::ghl::GhlClientOptions {
+                allow_loopback: true,
+            },
         )
         .await;
         assert_eq!(processed, 1);

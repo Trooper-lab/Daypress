@@ -24,6 +24,11 @@ static ASSETS: &[(&str, &[u8])] = &[
     asset!("daypress-logo.svg"),
     asset!("daypress-logo-paper.svg"),
     asset!("placeholder.svg"),
+    asset!("daypress-brand.css"),
+    asset!("fonts/InstrumentSerif-Regular.woff2"),
+    asset!("fonts/InstrumentSerif-Italic.woff2"),
+    asset!("fonts/InstrumentSans-Variable.woff2"),
+    asset!("fonts/InstrumentSans-Italic-Variable.woff2"),
     asset!("fonts/Newsreader-Variable.woff2"),
     asset!("fonts/Newsreader-Italic-Variable.woff2"),
     asset!("fonts/SchibstedGrotesk-Variable.woff2"),
@@ -52,6 +57,7 @@ pub fn all_embedded_assets() -> &'static [(&'static str, &'static [u8])] {
 
 fn content_type(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or("") {
+        "css" => "text/css; charset=utf-8",
         "svg" => "image/svg+xml",
         "woff2" => "font/woff2",
         "txt" => "text/plain; charset=utf-8",

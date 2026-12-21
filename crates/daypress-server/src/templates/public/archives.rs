@@ -238,6 +238,93 @@ pub fn render_search_page(
     )
 }
 
+/// Renders a standalone Daypress brand-layer system or error page (404 fallback, 403,
+/// newsletter confirm/unsubscribe, shortlink not found) using `/static/daypress-brand.css`.
+#[allow(clippy::too_many_arguments)]
+pub fn render_brand_system_page(
+    settings: &DaypressSettingsResponse,
+    time_slot: &str,
+    page_title: &str,
+    status_label: &str,
+    top_link_href: &str,
+    top_link_label: &str,
+    hero_html: &str,
+    message_html: &str,
+    actions_html: &str,
+) -> String {
+    let site_name = escape_html(if settings.title.trim().is_empty() {
+        "Daypress"
+    } else {
+        settings.title.trim()
+    });
+    let page_title = escape_html(page_title);
+    let status_label = escape_html(status_label);
+    let top_link_href = escape_html(top_link_href);
+    let top_link_label = escape_html(top_link_label);
+    let slot_display = match time_slot {
+        "dawn" => "Dawn",
+        "morning" => "Morning",
+        "late" => "Late morning",
+        "noon" => "Noon",
+        "afternoon" => "Afternoon",
+        "night" => "Night",
+        _ => "Dusk",
+    };
+    format!(
+        r##"<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8" />
+	<meta name="viewport" content="width=device-width, initial-scale=1" />
+	<title>{page_title} · {site_name}</title>
+	<meta name="robots" content="noindex, follow" />
+	<link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+	<link rel="stylesheet" href="/static/daypress-brand.css?v=2" />
+</head>
+<body class="dp dp-shell" data-time="{time_slot}">
+	<div class="dp-sun" aria-hidden="true"></div>
+
+	<header class="dp-top">
+		<div class="dp-brand">
+			<a class="dp-wordmark" href="/" aria-label="{site_name}">daypress</a>
+			<span class="dp-label">{site_name}</span>
+		</div>
+		<nav aria-label="Navigation">
+			<a href="{top_link_href}">{top_link_label}</a>
+		</nav>
+	</header>
+
+	<main class="dp-error-stage">
+		{hero_html}
+		<p class="dp-lede">{message_html}</p>
+		<div class="dp-acts" style="margin-top:8px;">
+			{actions_html}
+		</div>
+	</main>
+
+	<footer class="dp-foot">
+		<span class="dp-label">{status_label}</span>
+		<span class="dp-label">{slot_display} · {site_name}</span>
+	</footer>
+</body>
+</html>"##
+    )
+}
+
+pub fn render_brand_forbidden_page(settings: &DaypressSettingsResponse, message: &str) -> String {
+    render_brand_system_page(
+        settings,
+        "dusk",
+        "Forbidden",
+        "HTTP 403",
+        "/login",
+        "Log in",
+        r#"<h1 class="dp-h1"><i>Forbidden</i>.</h1>"#,
+        message,
+        r#"<a class="dp-btn" href="/login">Log in</a><a class="dp-btn dp-btn--line" href="/">Go to homepage</a>"#,
+    )
+}
+
 pub fn render_not_found_page(
     settings: &DaypressSettingsResponse,
     current_user: Option<&AuthUser>,
@@ -262,7 +349,16 @@ pub fn render_not_found_page(
         return render_base_layout_404("404 Not Found", settings, &body, current_user, partials);
     }
 
-    let body = r##"
+    let has_custom_chrome = partials.is_some_and(|p| {
+        p.header_html
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+            || p.footer_html
+                .as_deref()
+                .is_some_and(|s| !s.trim().is_empty())
+    });
+    if has_custom_chrome {
+        let body = r##"
         <section class="dp-section">
             <div class="dp-container" style="max-width: 720px; text-align: center;">
                 <span class="dp-badge" style="margin-bottom: 14px; display: inline-block;">HTTP 404</span>
@@ -272,6 +368,18 @@ pub fn render_not_found_page(
             </div>
         </section>
     "##;
+        return render_base_layout_404("404 Not Found", settings, body, current_user, partials);
+    }
 
-    render_base_layout_404("404 Not Found", settings, body, current_user, partials)
+    render_brand_system_page(
+        settings,
+        "dusk",
+        "Page not found",
+        "HTTP 404",
+        "/",
+        "Home",
+        r#"<div class="dp-error-code" aria-label="404">4<span class="dp-o" aria-hidden="true"></span>4</div>"#,
+        "Page not found. The address may have moved or no longer exists.",
+        r#"<a class="dp-btn" href="/">Go to homepage</a>"#,
+    )
 }

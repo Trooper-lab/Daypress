@@ -1,0 +1,14 @@
+# cargo-deny configuration — advisories & dependency hygiene
+[advisories]
+version = 2
+ignore = []
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+highlight = "all"
+
+[sources]
+unknown-registry = "warn"
+unknown-git = "warn"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

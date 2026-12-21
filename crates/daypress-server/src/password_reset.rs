@@ -178,18 +178,20 @@ fn reset_email_message(db: &Database, account: &PasswordResetAccount, token: &st
          {link}\n\n\
          If you did not ask for this, ignore this email. Your password stays the same.\n"
     );
-    let body_html = format!(
-        r#"<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:28px;background:#fbf8f2;border:1px solid #d6cfc2;color:#16171a;">
-            <div style="font-family:monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#a8401b;margin-bottom:8px;">Password Reset</div>
-            <h2 style="margin:0 0 12px;font-size:21px;font-weight:500;">Reset your password on {site}</h2>
-            <p style="font-size:14px;line-height:1.6;color:#5a5852;">Someone asked to reset the password for account <strong>{login}</strong> on <strong>{site}</strong>.</p>
-            <p style="margin:22px 0;"><a href="{link}" style="display:inline-block;background:#a8401b;color:#ffffff;font-weight:600;text-decoration:none;padding:11px 20px;">Choose a New Password &rarr;</a></p>
-            <p style="font-size:12.5px;color:#5a5852;">This link works once and expires in {minutes} minutes:<br/><a href="{link}" style="color:#2a3bd0;word-break:break-all;">{link}</a></p>
-            <p style="font-size:12px;color:#5a5852;">If you did not ask for this, ignore this email. Your password stays the same.</p>
-        </div>"#,
+    let inner_html = format!(
+        r#"<p style="margin:0 0 12px;">Someone asked to reset the password for account <strong style="font-family:ui-monospace,Menlo,Consolas,monospace;">{login}</strong> on <strong>{site}</strong>.</p>
+        <p style="margin:0;font-size:13.5px;color:#525870;">This one-time link expires in {minutes} minutes. If the button doesn&rsquo;t work, copy this link:<br/><a href="{link}" style="color:#141833;word-break:break-all;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12.5px;">{link}</a></p>"#,
         site = escape_html(&site),
         login = escape_html(login),
         link = escape_html(&link),
+    );
+    let body_html = crate::email::render_brand_email_html(
+        &site,
+        "Account recovery",
+        "Reset your <i>password</i>.",
+        &inner_html,
+        Some(("Choose a new password →", &link)),
+        "If you did not ask for this, ignore this email. Your password stays the same.",
     );
     EmailMessage {
         to: account.email.clone(),

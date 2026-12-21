@@ -2175,6 +2175,36 @@ pub async fn send_email_sync(db: &Database, msg: &EmailMessage) -> EmailSendOutc
     outcome
 }
 
+/// Renders a clean, email-client-safe HTML wrapper styled in the Daypress Dawn brand palette
+/// (Dawn `#dbe1f2` wash, `#f7f7f4` paper card, `#141833` ink, `#ff7657` coral sun dot, pill CTA).
+pub fn render_brand_email_html(
+    site_name: &str,
+    kicker: &str,
+    heading_html: &str,
+    body_html: &str,
+    cta: Option<(&str, &str)>,
+    footer_note: &str,
+) -> String {
+    let safe_site = crate::templates::utils::escape_html(if site_name.trim().is_empty() {
+        "Daypress"
+    } else {
+        site_name.trim()
+    });
+    let safe_kicker = crate::templates::utils::escape_html(kicker);
+    let safe_footer = crate::templates::utils::escape_html(footer_note);
+    let cta_block = match cta {
+        Some((label, href)) => format!(
+            r#"<p style="margin:26px 0 22px;"><a href="{href}" style="display:inline-block;background:#141833;color:#f7f7f4;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;font-weight:500;text-decoration:none;padding:13px 26px;border-radius:999px;">{label}</a></p>"#,
+            href = crate::templates::utils::escape_html(href),
+            label = crate::templates::utils::escape_html(label),
+        ),
+        None => String::new(),
+    };
+    format!(
+        r#"<!doctype html><html lang="en"><body style="margin:0;padding:28px 16px;background:#dbe1f2;color:#141833;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;background:#f7f7f4;border:1px solid rgba(20,24,51,0.16);border-radius:18px;"><tr><td style="padding:28px 28px 0;"><span style="font-family:Georgia,'Times New Roman',serif;font-size:24px;letter-spacing:-0.03em;color:#141833;">daypress</span><span style="font-size:13px;color:#525870;margin-left:10px;">{safe_site}</span></td></tr><tr><td style="padding:24px 28px 28px;"><div style="font-size:13px;color:#525870;margin-bottom:10px;"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#ff7657;margin-right:8px;vertical-align:middle;"></span>{safe_kicker}</div><h1 style="margin:0 0 14px;font-family:Georgia,'Times New Roman',serif;font-size:34px;line-height:1.05;font-weight:400;letter-spacing:-0.025em;color:#141833;">{heading_html}</h1><div style="font-size:15px;line-height:1.6;color:#2c3148;">{body_html}</div>{cta_block}<p style="margin:22px 0 0;padding-top:16px;border-top:1px solid rgba(20,24,51,0.14);font-size:12.5px;line-height:1.5;color:#525870;">{safe_footer}</p></td></tr></table></body></html>"#
+    )
+}
+
 /// Synchronous Test Email helper used by `/d-admin/options-email`, REST `/email/test`, and MCP `daypress_send_test_email`.
 /// Always honors `log_only` and `catch_all` delivery safety modes so preview/staging sites never leak external mail.
 pub async fn send_test_email_sync(
@@ -2204,18 +2234,22 @@ pub async fn send_test_email_sync(
     let safe_from = crate::templates::utils::escape_html(&rt.from_email);
     let now_str = Utc::now().format("%Y-%m-%d %H:%M:%S UTC").to_string();
 
-    let body_html = format!(
-        r#"<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:28px;background:#fbf8f2;border:1px solid #d6cfc2;color:#16171a;">
-            <div style="font-family:monospace;font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:#a8401b;margin-bottom:8px;">Daypress Email Diagnostics</div>
-            <h2 style="margin:0 0 12px;font-size:22px;font-weight:500;">Your email delivery is working.</h2>
-            <p style="font-size:14px;line-height:1.6;color:#5a5852;margin:0 0 18px;">This synchronous diagnostic message was sent from <strong>{safe_site}</strong> to verify your active email configuration.</p>
-            <table style="width:100%;border-collapse:collapse;font-size:13px;border-top:1px solid #16171a;">
-                <tr><td style="padding:7px 0;color:#5a5852;border-bottom:1px solid #e7e0d1;">Transport</td><td style="padding:7px 0;font-family:monospace;text-align:right;border-bottom:1px solid #e7e0d1;">{safe_provider} ({safe_source})</td></tr>
-                <tr><td style="padding:7px 0;color:#5a5852;border-bottom:1px solid #e7e0d1;">Delivery mode</td><td style="padding:7px 0;font-family:monospace;text-align:right;border-bottom:1px solid #e7e0d1;">{safe_mode}</td></tr>
-                <tr><td style="padding:7px 0;color:#5a5852;border-bottom:1px solid #e7e0d1;">From</td><td style="padding:7px 0;font-family:monospace;text-align:right;border-bottom:1px solid #e7e0d1;">{safe_from}</td></tr>
-                <tr><td style="padding:7px 0;color:#5a5852;">Timestamp</td><td style="padding:7px 0;font-family:monospace;text-align:right;">{now_str}</td></tr>
-            </table>
-        </div>"#
+    let inner_html = format!(
+        r#"<p style="margin:0 0 18px;">This diagnostic message was sent from <strong>{safe_site}</strong> to verify your active email configuration.</p>
+        <table role="presentation" style="width:100%;border-collapse:collapse;font-size:13.5px;border-top:1px solid rgba(20,24,51,0.18);">
+            <tr><td style="padding:8px 0;color:#525870;border-bottom:1px solid rgba(20,24,51,0.12);">Transport</td><td style="padding:8px 0;font-family:ui-monospace,Menlo,Consolas,monospace;text-align:right;border-bottom:1px solid rgba(20,24,51,0.12);">{safe_provider} ({safe_source})</td></tr>
+            <tr><td style="padding:8px 0;color:#525870;border-bottom:1px solid rgba(20,24,51,0.12);">Delivery mode</td><td style="padding:8px 0;font-family:ui-monospace,Menlo,Consolas,monospace;text-align:right;border-bottom:1px solid rgba(20,24,51,0.12);">{safe_mode}</td></tr>
+            <tr><td style="padding:8px 0;color:#525870;border-bottom:1px solid rgba(20,24,51,0.12);">From</td><td style="padding:8px 0;font-family:ui-monospace,Menlo,Consolas,monospace;text-align:right;border-bottom:1px solid rgba(20,24,51,0.12);">{safe_from}</td></tr>
+            <tr><td style="padding:8px 0;color:#525870;">Timestamp</td><td style="padding:8px 0;font-family:ui-monospace,Menlo,Consolas,monospace;text-align:right;">{now_str}</td></tr>
+        </table>"#
+    );
+    let body_html = render_brand_email_html(
+        &settings.title,
+        "Email diagnostics",
+        "Your email delivery is <i>working</i>.",
+        &inner_html,
+        None,
+        "Sent automatically by Daypress email diagnostics.",
     );
     let body_text = format!(
         "Daypress Email Diagnostics — {site}\n\nYour email delivery is working.\nTransport: {prov} ({src})\nDelivery mode: {mode}\nFrom: {from}\nTimestamp: {now_str}\n",

@@ -199,7 +199,7 @@ async fn first_time_onboarding_flow_creates_admin_sets_theme_and_locks_setup() {
         // 2. GET /setup renders the onboarding wizard.
         let (status, html) = get_page(&db, "/setup").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(html.contains("Install Daypress &amp; Sign In"));
+        assert!(html.contains("Install Daypress"));
         assert!(html.contains("Daypress Daylight"));
 
         // 3. Submitting a valid setup form configures the site, creates the admin, and signs in.
@@ -220,7 +220,7 @@ async fn first_time_onboarding_flow_creates_admin_sets_theme_and_locks_setup() {
             res.headers()
                 .get(header::LOCATION)
                 .and_then(|v| v.to_str().ok()),
-            Some("/?welcome=1")
+            Some("/d-admin/getting-started")
         );
         let set_cookie = res
             .headers()

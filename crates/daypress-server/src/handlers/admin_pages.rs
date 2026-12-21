@@ -159,11 +159,11 @@ pub async fn handle_admin_builder(
 
     if let Some(tpl_id) = params.template_id {
         if !auth_user.as_ref().is_some_and(|u| u.is_admin()) {
-            return (
-                StatusCode::FORBIDDEN,
-                Html("<h1>403 Forbidden</h1><p>Administrator privileges are required to edit theme templates.</p>".to_string()),
-            )
-                .into_response();
+            let html = templates::render_brand_forbidden_page(
+                &settings,
+                "Administrator privileges are required to edit theme templates.",
+            );
+            return (StatusCode::FORBIDDEN, Html(html)).into_response();
         }
         let repo = crate::theme_builder::ThemeTemplateRepository::from_database(&db);
         if let Ok(Some(tpl)) = repo.get_by_id(tpl_id) {
@@ -189,11 +189,11 @@ pub async fn handle_admin_builder(
             if !auth_user.as_ref().is_some_and(|u| {
                 u.can_edit_post(existing.author, &existing.status, &existing.post_type)
             }) {
-                return (
-                    StatusCode::FORBIDDEN,
-                    Html("<h1>403 Forbidden</h1><p>You do not have permission to edit this content in the builder.</p>".to_string()),
-                )
-                    .into_response();
+                let html = templates::render_brand_forbidden_page(
+                    &settings,
+                    "You don&rsquo;t have permission to edit this content in the builder.",
+                );
+                return (StatusCode::FORBIDDEN, Html(html)).into_response();
             }
         }
         found

@@ -38,7 +38,17 @@ pub async fn handle_admin_canvas(
     let Some(post) = db.get_post_by_id(id).unwrap_or(None) else {
         return (
             StatusCode::NOT_FOUND,
-            Html("<h1>Page not found</h1>".to_string()),
+            Html(templates::render_brand_system_page(
+                &settings,
+                "dusk",
+                "Page Not Found",
+                "HTTP 404",
+                "/d-admin/pages",
+                "Pages",
+                r#"<div class="dp-error-code" aria-label="404">4<span class="dp-o" aria-hidden="true"></span>4</div>"#,
+                "That page could not be found in Canvas Studio.",
+                r#"<a class="dp-btn" href="/d-admin/pages">Back to pages</a>"#,
+            )),
         )
             .into_response();
     };
@@ -48,10 +58,17 @@ pub async fn handle_admin_canvas(
     {
         return (
             StatusCode::FORBIDDEN,
-            Html(
-                "<h1>403 Forbidden</h1><p>You do not have permission to edit this page.</p>"
-                    .to_string(),
-            ),
+            Html(templates::render_brand_system_page(
+                &settings,
+                "dusk",
+                "Forbidden",
+                "HTTP 403",
+                "/login",
+                "Log in",
+                r#"<h1 class="dp-h1"><i>Forbidden</i>.</h1>"#,
+                "You don&rsquo;t have permission to edit this page.",
+                r#"<a class="dp-btn" href="/login">Log in</a><a class="dp-btn dp-btn--line" href="/">Go to homepage</a>"#,
+            )),
         )
             .into_response();
     }

@@ -206,7 +206,23 @@ pub async fn handle_setup_submit(
     crate::auth::TrustedProxy(trusted_proxy): crate::auth::TrustedProxy,
     Form(form): Form<crate::db::OnboardingSetupRequest>,
 ) -> impl IntoResponse {
+    let wants_json = req_headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.contains("application/json"))
+        .unwrap_or(false);
+
     if !db.needs_onboarding() {
+        if wants_json {
+            return (
+                StatusCode::CONFLICT,
+                axum::Json(serde_json::json!({
+                    "ok": false,
+                    "error": "Setup is already complete. Please sign in at /login."
+                })),
+            )
+                .into_response();
+        }
         return axum::response::Redirect::to("/login").into_response();
     }
 
@@ -241,12 +257,34 @@ pub async fn handle_setup_submit(
             if let Ok(val) = cookie_val.parse() {
                 headers.insert(header::SET_COOKIE, val);
             }
-            let target =
-                if form.starter_mode.trim().eq_ignore_ascii_case("migrate") && !has_inline_import {
-                    "/d-admin/import?welcome=1"
+            let is_migrate_no_file =
+                form.starter_mode.trim().eq_ignore_ascii_case("migrate") && !has_inline_import;
+            let target = if is_migrate_no_file {
+                "/d-admin/import?welcome=1"
+            } else {
+                "/d-admin/getting-started"
+            };
+            if wants_json {
+                let settings = db.get_settings().unwrap_or_default();
+                let label = if is_migrate_no_file {
+                    "Open WordPress Importer →"
                 } else {
-                    "/?welcome=1"
+                    "Open Getting Started →"
                 };
+                return (
+                    StatusCode::OK,
+                    headers,
+                    axum::Json(serde_json::json!({
+                        "ok": true,
+                        "site_title": settings.title,
+                        "username": form.username,
+                        "theme": form.theme,
+                        "getting_started_url": target,
+                        "getting_started_label": label
+                    })),
+                )
+                    .into_response();
+            }
             if let Ok(loc) = target.parse() {
                 headers.insert(header::LOCATION, loc);
             }
@@ -261,6 +299,16 @@ pub async fn handle_setup_submit(
                 | crate::AppError::Unauthorized(m) => m,
                 other => other.to_string(),
             };
+            if wants_json {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    axum::Json(serde_json::json!({
+                        "ok": false,
+                        "error": msg
+                    })),
+                )
+                    .into_response();
+            }
             (
                 StatusCode::BAD_REQUEST,
                 Html(templates::render_onboarding_view(

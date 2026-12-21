@@ -274,15 +274,16 @@ impl Database {
                 } else {
                     format!("Hi {}", escape_html(&record.name))
                 };
-                let body_html = format!(
-                    r#"<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 28px; color: #18181b; border: 1px solid #e4e4e7; border-radius: 12px;">
-                        <h2 style="margin: 0 0 12px; font-size: 20px;">Confirm your subscription to {safe_site}</h2>
-                        <p style="font-size: 15px; line-height: 1.6; color: #3f3f46;">{greeting}, please confirm your email address to start receiving updates and unlock subscriber-only posts on <strong>{safe_site}</strong>.</p>
-                        <p style="margin: 24px 0;">
-                            <a href="{confirm_url}" style="display: inline-block; background: #a8401b; color: #ffffff; font-weight: 600; text-decoration: none; padding: 12px 22px; border-radius: 8px;">Confirm Subscription &rarr;</a>
-                        </p>
-                        <p style="font-size: 12px; color: #71717a;">If you did not request this subscription, you can safely ignore this email.</p>
-                    </div>"#
+                let inner_html = format!(
+                    r#"<p style="margin:0;">{greeting}, please confirm your email address to start receiving updates and unlock subscriber-only posts on <strong>{safe_site}</strong>.</p>"#
+                );
+                let body_html = crate::email::render_brand_email_html(
+                    &site_title,
+                    "Newsletter",
+                    "Confirm your <i>subscription</i>.",
+                    &inner_html,
+                    Some(("Confirm subscription →", &confirm_url)),
+                    "If you did not request this subscription, you can safely ignore this email.",
                 );
                 let _ = dispatch_newsletter_email(
                     self,
@@ -345,27 +346,25 @@ impl Database {
         let (subject, heading, cta, desc) = if is_magic_unlock {
             (
                 format!("Your access link for {}", site_title),
-                format!("Sign in to read subscriber posts on {}", safe_site),
-                "Unlock Article &rarr;",
-                format!("{greeting}, click the one-time link below to verify your email and unlock subscriber-only posts on <strong>{safe_site}</strong>."),
+                "Sign in to <i>read</i>.".to_string(),
+                "Unlock article →",
+                format!("{greeting}, open the one-time link below to verify your email and unlock subscriber-only posts on <strong>{safe_site}</strong>."),
             )
         } else {
             (
                 format!("Confirm your subscription to {}", site_title),
-                format!("Confirm your subscription to {}", safe_site),
-                "Confirm Subscription &rarr;",
+                "Confirm your <i>subscription</i>.".to_string(),
+                "Confirm subscription →",
                 format!("{greeting}, please confirm your email address to start receiving updates and unlock subscriber-only posts on <strong>{safe_site}</strong>."),
             )
         };
-        let body_html = format!(
-            r#"<div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 28px; color: #18181b; border: 1px solid #e4e4e7; border-radius: 12px;">
-                <h2 style="margin: 0 0 12px; font-size: 20px;">{heading}</h2>
-                <p style="font-size: 15px; line-height: 1.6; color: #3f3f46;">{desc}</p>
-                <p style="margin: 24px 0;">
-                    <a href="{confirm_url}" style="display: inline-block; background: #a8401b; color: #ffffff; font-weight: 600; text-decoration: none; padding: 12px 22px; border-radius: 8px;">{cta}</a>
-                </p>
-                <p style="font-size: 12px; color: #71717a;">If you did not request this link, you can safely ignore this email.</p>
-            </div>"#
+        let body_html = crate::email::render_brand_email_html(
+            site_title,
+            "Newsletter",
+            &heading,
+            &format!(r#"<p style="margin:0;">{desc}</p>"#),
+            Some((cta, &confirm_url)),
+            "If you did not request this link, you can safely ignore this email.",
         );
         let _ = dispatch_newsletter_email(
             self,

@@ -1355,19 +1355,44 @@ mod tests {
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0]["provider"], "monday");
         assert_eq!(jobs[0]["action"], "create_item");
-        let payload_json: Value = serde_json::from_str(jobs[0]["payload_json"].as_str().unwrap()).unwrap();
-        assert_eq!(payload_json["create_item"]["variables"]["boardId"], "1234567890");
-        assert_eq!(payload_json["create_item"]["variables"]["groupId"], "topics");
-        assert_eq!(payload_json["create_item"]["variables"]["itemName"], "Sanne de Boer (Offerte)");
-        assert_eq!(payload_json["column_values_decoded"]["email_col"]["email"], "sanne@bedrijf.nl");
-        assert_eq!(payload_json["column_values_decoded"]["numbers_budget"], "7500");
-        assert_eq!(payload_json["column_values_decoded"]["status"]["label"], "Nieuwe Aanvraag");
+        let payload_json: Value =
+            serde_json::from_str(jobs[0]["payload_json"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            payload_json["create_item"]["variables"]["boardId"],
+            "1234567890"
+        );
+        assert_eq!(
+            payload_json["create_item"]["variables"]["groupId"],
+            "topics"
+        );
+        assert_eq!(
+            payload_json["create_item"]["variables"]["itemName"],
+            "Sanne de Boer (Offerte)"
+        );
+        assert_eq!(
+            payload_json["column_values_decoded"]["email_col"]["email"],
+            "sanne@bedrijf.nl"
+        );
+        assert_eq!(
+            payload_json["column_values_decoded"]["numbers_budget"],
+            "7500"
+        );
+        assert_eq!(
+            payload_json["column_values_decoded"]["status"]["label"],
+            "Nieuwe Aanvraag"
+        );
 
         // 6. Admin UI pages render Monday.com controls cleanly and NEVER leak secret plaintext
         for (uri, expected_marker) in [
-            ("/d-admin/options-privacy", "Monday.com Board Integration Secret"),
+            (
+                "/d-admin/options-privacy",
+                "Monday.com Board Integration Secret",
+            ),
             ("/d-admin/forms", "Monday Dry-Run"),
-            (&format!("/d-admin/forms/edit?id={form_id}"), "Monday.com Board Integration"),
+            (
+                &format!("/d-admin/forms/edit?id={form_id}"),
+                "Monday.com Board Integration",
+            ),
         ] {
             let page_resp = app
                 .clone()
@@ -1380,15 +1405,25 @@ mod tests {
                 )
                 .await
                 .unwrap();
-            assert_eq!(page_resp.status(), StatusCode::OK, "GET {uri} should return 200");
+            assert_eq!(
+                page_resp.status(),
+                StatusCode::OK,
+                "GET {uri} should return 200"
+            );
             let html = String::from_utf8_lossy(
                 &axum::body::to_bytes(page_resp.into_body(), usize::MAX)
                     .await
                     .unwrap(),
             )
             .to_string();
-            assert!(html.contains(expected_marker), "GET {uri} missing '{expected_marker}'");
-            assert!(!html.contains(monday_secret), "GET {uri} must NEVER leak monday_api_token");
+            assert!(
+                html.contains(expected_marker),
+                "GET {uri} missing '{expected_marker}'"
+            );
+            assert!(
+                !html.contains(monday_secret),
+                "GET {uri} must NEVER leak monday_api_token"
+            );
         }
 
         // 7. MCP daypress_create_form persists Monday.com settings cleanly & strips monday_api_url_override
@@ -1486,9 +1521,12 @@ mod tests {
         );
         let set_tok_json: Value = serde_json::from_slice(&set_tok_bytes).unwrap();
         assert_eq!(set_tok_json["result"]["isError"], false);
-        let set_tok_payload: Value =
-            serde_json::from_str(set_tok_json["result"]["content"][0]["text"].as_str().unwrap())
-                .unwrap();
+        let set_tok_payload: Value = serde_json::from_str(
+            set_tok_json["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(set_tok_payload["token"]["configured"], true);
         assert_eq!(set_tok_payload["token"]["masked_preview"], "••••4321");
         assert_eq!(
@@ -1526,9 +1564,12 @@ mod tests {
             .unwrap();
         assert!(!String::from_utf8_lossy(&status_bytes).contains(mcp_token));
         let status_json: Value = serde_json::from_slice(&status_bytes).unwrap();
-        let status_payload: Value =
-            serde_json::from_str(status_json["result"]["content"][0]["text"].as_str().unwrap())
-                .unwrap();
+        let status_payload: Value = serde_json::from_str(
+            status_json["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
         assert_eq!(status_payload["token"]["configured"], true);
         assert!(status_payload["enabled_forms"].as_array().unwrap().len() >= 2);
 

@@ -709,6 +709,7 @@ fn render_cookie_consent_banner(settings: &DaypressSettingsResponse) -> String {
     let pos_class = match priv_cfg.cookie_banner_position.as_str() {
         "floating-right" => "dp-cc-floating-right",
         "floating-left" => "dp-cc-floating-left",
+        "brand" => "dp-cc-bottom-bar dp-cc-brand",
         _ => "dp-cc-bottom-bar",
     };
 
@@ -766,8 +767,13 @@ fn render_cookie_consent_banner(settings: &DaypressSettingsResponse) -> String {
 .dp-cc-actions{{display:flex;gap:8px;flex-wrap:wrap;align-items:center;flex-shrink:0}}
 .dp-cc-btn{{border:1px solid var(--rule,#16171a2e);background:var(--paper,#f3eee4);color:var(--ink,#16171a);padding:7px 13px;border-radius:2px;font-family:var(--font-mono,monospace);font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;cursor:pointer}}
 .dp-cc-btn-primary{{background:var(--oxide,#a8401b);border-color:var(--oxide,#a8401b);color:var(--on-oxide,#fff8f0)}}
-.dp-cc-modal{{position:fixed;inset:0;z-index:99999;background:rgba(22,23,26,.55);display:none;align-items:center;justify-content:center;padding:16px}}
-.dp-cc-dialog{{background:var(--paper-raised,#fbf8f2);color:var(--ink,#16171a);border:1px solid var(--rule,#16171a2e);border-top:2px solid var(--rule-strong,#16171a);border-radius:2px;max-width:460px;width:100%;padding:20px;box-sizing:border-box}}
+.dp-cc-brand{{border-radius:20px;background:var(--ink,#141833);color:var(--paper,#dbe1f2);border:none;padding:18px 22px;max-width:760px}}
+.dp-cc-brand .dp-cc-title{{font-family:var(--font-serif,Georgia,serif);font-size:22px;font-weight:400;text-transform:none;letter-spacing:-0.02em;color:inherit}}
+.dp-cc-brand .dp-cc-msg{{color:inherit;opacity:.78}}
+.dp-cc-brand .dp-cc-btn{{border-radius:999px;background:transparent;color:inherit;border-color:color-mix(in srgb,currentColor 35%,transparent);font-family:var(--font-sans,sans-serif);text-transform:none;letter-spacing:0;font-size:13.5px;padding:8px 16px}}
+.dp-cc-brand .dp-cc-btn-primary{{background:var(--paper,#dbe1f2);color:var(--ink,#141833);border-color:var(--paper,#dbe1f2)}}
+dialog.dp-cc-dialog-el{{background:var(--paper-raised,#fbf8f2);color:var(--ink,#16171a);border:1px solid var(--rule,#16171a2e);border-top:2px solid var(--rule-strong,#16171a);border-radius:8px;max-width:460px;width:calc(100% - 32px);padding:22px;margin:auto;box-sizing:border-box;box-shadow:0 24px 60px rgba(0,0,0,.28);overscroll-behavior:contain}}
+dialog.dp-cc-dialog-el::backdrop{{background:rgba(22,23,26,.55);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);overflow:hidden;overscroll-behavior:contain}}
 .dp-cc-cat{{display:flex;justify-content:space-between;align-items:center;padding:10px 0;border-bottom:1px solid var(--rule,#16171a2e);font-size:13px}}
 </style>
 <div id="dp-cookie-banner" class="dp-cc-banner {pos_class}" role="region" aria-label="{title}">
@@ -781,19 +787,17 @@ fn render_cookie_consent_banner(settings: &DaypressSettingsResponse) -> String {
 		<button type="button" class="dp-cc-btn" onclick="window.daypressOpenCookiePreferences()">{lbl_manage}</button>
 	</div>
 </div>
-<div id="dp-cookie-prefs-modal" class="dp-cc-modal" role="dialog" aria-modal="true" aria-label="Cookie Preferences">
-	<div class="dp-cc-dialog">
-		<div class="dp-cc-title" style="margin-bottom:8px;">{title}</div>
-		<p class="dp-cc-msg" style="margin-bottom:12px;">Choose which cookie categories you allow on this device.</p>
-		<div class="dp-cc-cat"><span><strong>Essential</strong> (Security &amp; Session)</span><input type="checkbox" checked disabled /></div>
-		<div class="dp-cc-cat"><span><strong>Analytics</strong> (Traffic &amp; Usage)</span><input type="checkbox" id="dp-cc-chk-analytics" checked /></div>
-		<div class="dp-cc-cat" style="border-bottom:none;"><span><strong>Marketing</strong> (Campaigns &amp; Pixels)</span><input type="checkbox" id="dp-cc-chk-marketing" /></div>
-		<div class="dp-cc-actions" style="margin-top:14px;justify-content:flex-end;">
-			<button type="button" class="dp-cc-btn" onclick="document.getElementById('dp-cookie-prefs-modal').style.display='none'">Cancel</button>
-			<button type="button" class="dp-cc-btn dp-cc-btn-primary" onclick="window.daypressSaveModalConsent()">Save Preferences</button>
-		</div>
+<dialog id="dp-cookie-prefs-modal" class="dp-cc-dialog-el" closedby="any" aria-labelledby="dp-cc-prefs-title">
+	<h1 id="dp-cc-prefs-title" class="dp-cc-title" style="margin-bottom:8px;">{title}</h1>
+	<p class="dp-cc-msg" style="margin-bottom:12px;">Choose which cookie categories you allow on this device.</p>
+	<label class="dp-cc-cat"><span><strong>Essential</strong> (Security &amp; Session)</span><input type="checkbox" checked disabled /></label>
+	<label class="dp-cc-cat"><span><strong>Analytics</strong> (Traffic &amp; Usage)</span><input type="checkbox" id="dp-cc-chk-analytics" checked /></label>
+	<label class="dp-cc-cat" style="border-bottom:none;"><span><strong>Marketing</strong> (Campaigns &amp; Pixels)</span><input type="checkbox" id="dp-cc-chk-marketing" /></label>
+	<div class="dp-cc-actions" style="margin-top:14px;justify-content:flex-end;">
+		<button type="button" class="dp-cc-btn" onclick="var m=document.getElementById('dp-cookie-prefs-modal');if(m&&m.close)m.close();else if(m)m.style.display='none';">Cancel</button>
+		<button type="button" class="dp-cc-btn dp-cc-btn-primary" autofocus onclick="window.daypressSaveModalConsent()">Save Preferences</button>
 	</div>
-</div>
+</dialog>
 {analytics_tpl}{marketing_tpl}
 <script>
 (function(){{
@@ -863,7 +867,7 @@ fn render_cookie_consent_banner(settings: &DaypressSettingsResponse) -> String {
 		var b = document.getElementById('dp-cookie-banner');
 		if (b) b.style.display = 'none';
 		var m = document.getElementById('dp-cookie-prefs-modal');
-		if (m) m.style.display = 'none';
+		if (m) {{ if (m.open && m.close) m.close(); else m.style.display = 'none'; }}
 		applyConsent(c);
 	}};
 	window.daypressOpenCookiePreferences = function() {{
@@ -873,8 +877,16 @@ fn render_cookie_consent_banner(settings: &DaypressSettingsResponse) -> String {
 		if (ca) ca.checked = !!c.analytics;
 		if (cm) cm.checked = !!c.marketing;
 		var m = document.getElementById('dp-cookie-prefs-modal');
-		if (m) m.style.display = 'flex';
+		if (m) {{ if (m.showModal) {{ if (!m.open) m.showModal(); }} else m.style.display = 'block'; }}
 	}};
+	(function() {{
+		var m = document.getElementById('dp-cookie-prefs-modal');
+		if (!m || ('closedBy' in HTMLDialogElement.prototype)) return;
+		var outside = function(e) {{ var r = m.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; }};
+		var downOut = false;
+		m.addEventListener('pointerdown', function(e) {{ downOut = outside(e); }});
+		m.addEventListener('pointerup', function(e) {{ if (downOut && outside(e) && m.open) m.close(); }});
+	}})();
 	window.daypressSaveModalConsent = function() {{
 		var ca = document.getElementById('dp-cc-chk-analytics');
 		var cm = document.getElementById('dp-cc-chk-marketing');
@@ -932,34 +944,30 @@ fn render_cmdk_search_modal() -> &'static str {
 	border-radius: 2px;
 	color: var(--ink-muted, #5a5852);
 }
-.dp-cmdk-backdrop {
-	position: fixed;
-	inset: 0;
-	z-index: 99990;
-	background: rgba(16, 17, 20, 0.62);
-	backdrop-filter: blur(4px);
-	-webkit-backdrop-filter: blur(4px);
-	display: none;
-	align-items: flex-start;
-	justify-content: center;
-	padding: 9vh 16px 24px;
-}
-.dp-cmdk-backdrop.is-open {
-	display: flex;
-}
-.dp-cmdk-dialog {
-	width: 100%;
-	max-width: 640px;
+dialog.dp-cmdk-dialog {
+	width: min(640px, calc(100vw - 32px));
 	background: var(--paper-raised, #fbf8f2);
 	color: var(--ink, #16171a);
 	border: 1px solid var(--rule, #16171a2e);
 	border-top: 2px solid var(--rule-strong, #16171a);
-	border-radius: 2px;
+	border-radius: 6px;
 	box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+	padding: 0;
+	margin: 9vh auto auto;
 	overflow: hidden;
+	max-height: 78vh;
+	overscroll-behavior: contain;
+}
+dialog.dp-cmdk-dialog[open] {
 	display: flex;
 	flex-direction: column;
-	max-height: 78vh;
+}
+dialog.dp-cmdk-dialog::backdrop {
+	background: rgba(16, 17, 20, 0.62);
+	backdrop-filter: blur(4px);
+	-webkit-backdrop-filter: blur(4px);
+	overflow: hidden;
+	overscroll-behavior: contain;
 }
 .dp-cmdk-header {
 	display: flex;
@@ -1119,29 +1127,27 @@ mark.dp-search-hl {
 	color: var(--ink-muted, #5a5852);
 }
 </style>
-<div id="dp-cmdk-modal" class="dp-cmdk-backdrop" role="dialog" aria-modal="true" aria-label="Site Instant Search">
-	<div class="dp-cmdk-dialog">
-		<div class="dp-cmdk-header">
-			<i class="fa-solid fa-magnifying-glass dp-cmdk-icon" aria-hidden="true"></i>
-			<input type="search" id="dp-cmdk-input" class="dp-cmdk-input" placeholder="Search articles, pages, features... (SQLite FTS5)" autocomplete="off" />
-			<span id="dp-cmdk-latency" class="dp-cmdk-latency">FTS5 READY</span>
-		</div>
-		<div class="dp-cmdk-filters" id="dp-cmdk-filters">
-			<button type="button" class="dp-cmdk-filter-pill is-active" data-pt="all">All</button>
-			<button type="button" class="dp-cmdk-filter-pill" data-pt="page">Pages</button>
-			<button type="button" class="dp-cmdk-filter-pill" data-pt="post">Articles</button>
-			<button type="button" class="dp-cmdk-filter-pill" data-pt="feature">Features</button>
-		</div>
-		<div id="dp-cmdk-typo" class="dp-cmdk-typo-bar"></div>
-		<div id="dp-cmdk-results" class="dp-cmdk-results">
-			<div class="dp-cmdk-empty">Type at least 2 characters to search with BM25 ranking &amp; typo tolerance.</div>
-		</div>
-		<div class="dp-cmdk-footer">
-			<span><kbd class="dp-search-kbd">&uarr;&darr;</kbd> Navigate &nbsp;&bull;&nbsp; <kbd class="dp-search-kbd">&crarr;</kbd> Open &nbsp;&bull;&nbsp; <kbd class="dp-search-kbd">ESC</kbd> Close</span>
-			<span>SQLite FTS5 &bull; BM25</span>
-		</div>
+<dialog id="dp-cmdk-modal" class="dp-cmdk-dialog" closedby="any" aria-label="Site Instant Search">
+	<div class="dp-cmdk-header">
+		<i class="fa-solid fa-magnifying-glass dp-cmdk-icon" aria-hidden="true"></i>
+		<input type="search" id="dp-cmdk-input" class="dp-cmdk-input" placeholder="Search articles, pages, features... (SQLite FTS5)" autocomplete="off" autofocus />
+		<span id="dp-cmdk-latency" class="dp-cmdk-latency">FTS5 READY</span>
 	</div>
-</div>
+	<div class="dp-cmdk-filters" id="dp-cmdk-filters">
+		<button type="button" class="dp-cmdk-filter-pill is-active" data-pt="all">All</button>
+		<button type="button" class="dp-cmdk-filter-pill" data-pt="page">Pages</button>
+		<button type="button" class="dp-cmdk-filter-pill" data-pt="post">Articles</button>
+		<button type="button" class="dp-cmdk-filter-pill" data-pt="feature">Features</button>
+	</div>
+	<div id="dp-cmdk-typo" class="dp-cmdk-typo-bar"></div>
+	<div id="dp-cmdk-results" class="dp-cmdk-results">
+		<div class="dp-cmdk-empty">Type at least 2 characters to search with BM25 ranking &amp; typo tolerance.</div>
+	</div>
+	<div class="dp-cmdk-footer">
+		<span><kbd class="dp-search-kbd">&uarr;&darr;</kbd> Navigate &nbsp;&bull;&nbsp; <kbd class="dp-search-kbd">&crarr;</kbd> Open &nbsp;&bull;&nbsp; <kbd class="dp-search-kbd">ESC</kbd> Close</span>
+		<span>SQLite FTS5 &bull; BM25</span>
+	</div>
+</dialog>
 <script>
 (function(){
 	var modal = document.getElementById('dp-cmdk-modal');
@@ -1157,8 +1163,11 @@ mark.dp-search-hl {
 	var currentItems = [];
 	var debounceTimer = null;
 
+	function isSearchOpen() {
+		return !!modal.open;
+	}
 	function openSearch(initialQuery) {
-		modal.classList.add('is-open');
+		if (!modal.open && modal.showModal) modal.showModal();
 		if (typeof initialQuery === 'string' && initialQuery.trim()) {
 			input.value = initialQuery.trim();
 		}
@@ -1168,14 +1177,17 @@ mark.dp-search-hl {
 		}
 	}
 	function closeSearch() {
-		modal.classList.remove('is-open');
+		if (modal.open && modal.close) modal.close();
 	}
 	window.daypressOpenSearch = openSearch;
 	window.daypressCloseSearch = closeSearch;
 
-	modal.addEventListener('click', function(e) {
-		if (e.target === modal) closeSearch();
-	});
+	if (!('closedBy' in HTMLDialogElement.prototype)) {
+		var outside = function(e) { var r = modal.getBoundingClientRect(); return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom; };
+		var downOut = false;
+		modal.addEventListener('pointerdown', function(e) { downOut = outside(e); });
+		modal.addEventListener('pointerup', function(e) { if (downOut && outside(e) && modal.open) modal.close(); });
+	}
 
 	if (filtersEl) {
 		filtersEl.addEventListener('click', function(e) {
@@ -1201,15 +1213,12 @@ mark.dp-search-hl {
 	document.addEventListener('keydown', function(e) {
 		if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) {
 			e.preventDefault();
-			if (modal.classList.contains('is-open')) closeSearch();
+			if (isSearchOpen()) closeSearch();
 			else openSearch('');
 			return;
 		}
-		if (!modal.classList.contains('is-open')) return;
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			closeSearch();
-		} else if (e.key === 'ArrowDown') {
+		if (!isSearchOpen()) return;
+		if (e.key === 'ArrowDown') {
 			e.preventDefault();
 			if (currentItems.length > 0) {
 				selectedIdx = (selectedIdx + 1) % currentItems.length;

@@ -1410,26 +1410,21 @@ pub async fn handle_newsletter_confirm(
                 secure,
             );
             let return_url = crate::auth::sanitize_local_redirect(Some(&sub.source_url), "/");
-            let html = format!(
-                r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Subscription Confirmed &mdash; {site_title}</title>
-</head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #fafaf9; color: #18181b; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px;">
-    <main style="max-width: 480px; width: 100%; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 16px; padding: 36px 28px; text-align: center; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.06);">
-        <div style="font-size: 40px; margin-bottom: 12px;">✅</div>
-        <h1 style="margin: 0 0 10px; font-size: 22px; font-weight: 800;">Subscription Confirmed!</h1>
-        <p style="margin: 0 0 24px; font-size: 15px; line-height: 1.6; color: #52525b;">Thank you for confirming <strong>{email}</strong>. Your browser is now unlocked for all subscriber-exclusive posts on <strong>{site_title}</strong>.</p>
-        <a href="{return_url}" style="display: inline-block; background: #a8401b; color: #ffffff; font-weight: 600; text-decoration: none; padding: 12px 24px; border-radius: 8px;">Continue Reading &rarr;</a>
-    </main>
-</body>
-</html>"#,
-                site_title = crate::templates::utils::escape_html(&settings.title),
-                email = crate::templates::utils::escape_html(&sub.email),
-                return_url = crate::templates::utils::escape_html(&return_url),
+            let site_title = crate::templates::utils::escape_html(&settings.title);
+            let email = crate::templates::utils::escape_html(&sub.email);
+            let return_url_esc = crate::templates::utils::escape_html(&return_url);
+            let html = templates::render_brand_system_page(
+                &settings,
+                "dawn",
+                "Subscription Confirmed",
+                "Newsletter",
+                "/",
+                "Back to site",
+                r#"<h1 class="dp-h1">You&rsquo;re <i>subscribed</i>.</h1>"#,
+                &format!(
+                    "Thanks for confirming <strong>{email}</strong>. Your browser is now unlocked for subscriber posts on <strong>{site_title}</strong>."
+                ),
+                &format!(r#"<a class="dp-btn" href="{return_url_esc}">Continue reading →</a>"#),
             );
             let mut resp_headers = HeaderMap::new();
             if let Ok(hv) = cookie_val.parse() {
@@ -1437,10 +1432,17 @@ pub async fn handle_newsletter_confirm(
             }
             (StatusCode::OK, resp_headers, Html(html)).into_response()
         }
-        _ => not_found_html_response(
-            "<!DOCTYPE html><html><body style=\"font-family:sans-serif;text-align:center;padding:60px;\"><h1>Invalid or expired confirmation link</h1><p><a href=\"/\">Return home</a></p></body></html>"
-                .to_string(),
-        ),
+        _ => not_found_html_response(templates::render_brand_system_page(
+            &settings,
+            "dusk",
+            "Invalid or Expired Link",
+            "Newsletter",
+            "/",
+            "Home",
+            r#"<h1 class="dp-h1">Invalid or expired <i>link</i>.</h1>"#,
+            "Confirmation links work once. Subscribe again to get a new one.",
+            r#"<a class="dp-btn" href="/">Back to the site</a>"#,
+        )),
     }
 }
 
@@ -1463,31 +1465,33 @@ pub async fn handle_newsletter_unsubscribe(
             if let Ok(hv) = clear_cookie.parse() {
                 resp_headers.insert(header::SET_COOKIE, hv);
             }
-            let html = format!(
-                r#"<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Unsubscribed &mdash; {site_title}</title>
-</head>
-<body style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #fafaf9; color: #18181b; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px;">
-    <main style="max-width: 480px; width: 100%; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 16px; padding: 36px 28px; text-align: center;">
-        <h1 style="margin: 0 0 10px; font-size: 22px; font-weight: 800;">You Have Been Unsubscribed</h1>
-        <p style="margin: 0 0 24px; font-size: 15px; line-height: 1.6; color: #52525b;"><strong>{email}</strong> has been removed from our active mailing list and will no longer receive email dispatches.</p>
-        <a href="/" style="display: inline-block; background: #18181b; color: #ffffff; font-weight: 600; text-decoration: none; padding: 11px 22px; border-radius: 8px;">Return to {site_title}</a>
-    </main>
-</body>
-</html>"#,
-                site_title = crate::templates::utils::escape_html(&settings.title),
-                email = crate::templates::utils::escape_html(&sub.email),
+            let email = crate::templates::utils::escape_html(&sub.email);
+            let html = templates::render_brand_system_page(
+                &settings,
+                "dawn",
+                "Unsubscribed",
+                "Newsletter",
+                "/",
+                "Home",
+                r#"<h1 class="dp-h1">You&rsquo;re <i>unsubscribed</i>.</h1>"#,
+                &format!(
+                    "<strong>{email}</strong> has been removed from our mailing list and will no longer receive dispatches."
+                ),
+                r#"<a class="dp-btn" href="/">Back to the site</a>"#,
             );
             (StatusCode::OK, resp_headers, Html(html)).into_response()
         }
-        _ => not_found_html_response(
-            "<!DOCTYPE html><html><body style=\"font-family:sans-serif;text-align:center;padding:60px;\"><h1>Unsubscribe link not found</h1><p><a href=\"/\">Return home</a></p></body></html>"
-                .to_string(),
-        ),
+        _ => not_found_html_response(templates::render_brand_system_page(
+            &settings,
+            "dusk",
+            "Unsubscribe Link Not Found",
+            "Newsletter",
+            "/",
+            "Home",
+            r#"<h1 class="dp-h1">Unsubscribe link not <i>found</i>.</h1>"#,
+            "It may have been used already.",
+            r#"<a class="dp-btn" href="/">Back to the site</a>"#,
+        )),
     }
 }
 
@@ -1530,9 +1534,19 @@ pub async fn handle_shortlink_redirect(
             }
             (status, resp_headers, "").into_response()
         }
-        None => not_found_html_response(
-            "<!DOCTYPE html><html><body style=\"font-family:sans-serif;text-align:center;padding:60px;\"><h1>Shortlink not found</h1><p><a href=\"/\">Return home</a></p></body></html>"
-                .to_string(),
-        ),
+        None => {
+            let settings = db.get_settings().unwrap_or_default();
+            not_found_html_response(templates::render_brand_system_page(
+                &settings,
+                "dusk",
+                "Shortlink Not Found",
+                "HTTP 404",
+                "/",
+                "Home",
+                r#"<h1 class="dp-h1">Shortlink not <i>found</i>.</h1>"#,
+                "This short link doesn&rsquo;t exist or was removed.",
+                r#"<a class="dp-btn" href="/">Go to homepage</a>"#,
+            ))
+        }
     }
 }
