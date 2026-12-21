@@ -136,6 +136,49 @@ pub fn render_builder_script(
         ['utm_campaign', 'UTM Campaign']
     ];
 
+    const MONDAY_COLUMN_TYPES = [
+        ['auto', 'Auto (by field type)'],
+        ['text', 'Text'],
+        ['long_text', 'Long Text'],
+        ['email', 'Email'],
+        ['phone', 'Phone'],
+        ['numbers', 'Numbers'],
+        ['status', 'Status Label'],
+        ['dropdown', 'Dropdown Labels'],
+        ['date', 'Date (YYYY-MM-DD)'],
+        ['link', 'Link (URL)'],
+        ['checkbox', 'Checkbox'],
+        ['country', 'Country'],
+        ['raw_json', 'Raw JSON']
+    ];
+
+    const MONDAY_SPECIAL_SOURCES = [
+        ['__static__', 'Static Value...'],
+        ['_lead_score', 'Lead Score (_lead_score)'],
+        ['_source_url', 'Source Page URL (_source_url)'],
+        ['_submitted_at', 'Submission Date (_submitted_at)'],
+        ['_utm_source', 'UTM Source (_utm_source)'],
+        ['_utm_medium', 'UTM Medium (_utm_medium)'],
+        ['_utm_campaign', 'UTM Campaign (_utm_campaign)'],
+        ['_utm_term', 'UTM Term (_utm_term)'],
+        ['_utm_content', 'UTM Content (_utm_content)'],
+        ['_gclid', 'Google Click ID (_gclid)'],
+        ['_fbclid', 'Meta Click ID (_fbclid)'],
+        ['_attribution_channel', 'Attribution Channel (_attribution_channel)'],
+        ['_landing_url', 'Landing URL (_landing_url)'],
+        ['_referrer', 'HTTP Referrer (_referrer)']
+    ];
+
+    function normalizeMondayMapping(raw) {
+        const r = Object.assign({}, raw || {});
+        return {
+            source_field: r.source_field != null ? String(r.source_field) : '',
+            column_id: r.column_id != null ? String(r.column_id) : '',
+            column_type: r.column_type != null && String(r.column_type).trim() ? String(r.column_type).trim() : 'auto',
+            static_value: r.static_value != null ? String(r.static_value) : ''
+        };
+    }
+
     function normalizeGhlStdKey(raw) {
         const norm = String(raw || '').trim().toLowerCase().replace(/[_\-\s]+/g, '');
         const table = {
@@ -213,6 +256,11 @@ pub fn render_builder_script(
         ghlAttrRows: parseGhlAttrMapToRows(INITIAL_SETTINGS && INITIAL_SETTINGS.ghl_attribution_field_map),
         ghlTagRules: Array.isArray(INITIAL_SETTINGS && INITIAL_SETTINGS.ghl_tag_rules) ? INITIAL_SETTINGS.ghl_tag_rules.map(normalizeGhlTagRule) : [],
         ghlJsonDirty: { standard: false, attribution: false, tagRules: false },
+        mondayMappings: Array.isArray(INITIAL_SETTINGS && INITIAL_SETTINGS.monday_column_mappings) ? INITIAL_SETTINGS.monday_column_mappings.map(normalizeMondayMapping) : [],
+        mondayJsonDirty: false,
+        mondayBoards: [],
+        mondayActiveColumns: [],
+        mondayActiveGroups: [],
         placements: Array.isArray(INITIAL_PLACEMENTS) ? [...INITIAL_PLACEMENTS] : [],
         selectedIdx: -1,
         activeStep: 0, // 0 = All Steps, 1..N = specific step
@@ -451,6 +499,9 @@ pub fn render_builder_script(
             if (f.ghl_custom_field_key || f.ghl_custom_field_id) {
                 chips += `<span class="dpf-field-chip dpf-field-chip-crm">GHL: ${esc(f.ghl_custom_field_key || f.ghl_custom_field_id)}</span>`;
             }
+            if (f.monday_column_id) {
+                chips += `<span class="dpf-field-chip dpf-field-chip-crm">Monday: ${esc(f.monday_column_id)}</span>`;
+            }
             return `
             <div class="dpf-field-card ${colCls} ${selCls}" data-idx="${idx}" draggable="true"
                  onclick="dpfSelectField(${idx})"
@@ -594,6 +645,8 @@ pub fn render_builder_script(
             option_scores: {},
             ghl_custom_field_key: '',
             ghl_custom_field_id: '',
+            monday_column_id: '',
+            monday_column_type: '',
             accept_extensions: type === 'file' ? '.pdf,.doc,.docx,.png,.jpg' : '',
             max_file_size_mb: 10,
             calculation_formula: type === 'calculated' ? '{quantity} * 10' : null,
@@ -942,6 +995,19 @@ pub fn render_builder_script(
                     <div class="dpf-insp-field"><label>Custom Field ID</label><input type="text" class="form-input" style="font-family:var(--font-mono);font-size:12px;" value="${esc(f.ghl_custom_field_id || '')}" placeholder="cf_id" oninput="dpfUpdateField(${idx}, 'ghl_custom_field_id', this.value, true)" /></div>
                 </div>
             </div>
+
+            <div class="dpf-insp-section">
+                <span class="dpf-insp-section-title">Monday.com Board Column Mapping</span>
+                <div class="dpf-insp-row-2">
+                    <div class="dpf-insp-field"><label>Column ID</label><input type="text" class="form-input" list="dpfMondayColumnsList" style="font-family:var(--font-mono);font-size:12px;" value="${esc(f.monday_column_id || '')}" placeholder="e.g. email_mk1" oninput="dpfUpdateField(${idx}, 'monday_column_id', this.value, true)" /></div>
+                    <div class="dpf-insp-field">
+                        <label>Column Type</label>
+                        <select class="form-select" style="font-size:12px;" onchange="dpfUpdateField(${idx}, 'monday_column_type', this.value, true)">
+                            ${MONDAY_COLUMN_TYPES.map(([k, lbl]) => `<option value="${esc(k === 'auto' ? '' : k)}" ${(f.monday_column_type || '') === (k === 'auto' ? '' : k) ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}
+                        </select>
+                    </div>
+                </div>
+            </div>
         `;
     }
 
@@ -1270,6 +1336,10 @@ pub fn render_builder_script(
         if (autoBar) autoBar.innerHTML = makeChips('form_auto_resp_body');
         const ghlBar = document.getElementById('dpfGhlMergeTags');
         if (ghlBar) ghlBar.innerHTML = makeChips('form_ghl_note_template', ['lead_score']);
+        const mondayItemBar = document.getElementById('dpfMondayItemNameMergeTags');
+        if (mondayItemBar) mondayItemBar.innerHTML = makeChips('form_monday_item_name_template', ['lead_score']);
+        const mondayUpdBar = document.getElementById('dpfMondayUpdateMergeTags');
+        if (mondayUpdBar) mondayUpdBar.innerHTML = makeChips('form_monday_update_template', ['lead_score', 'submitted_at']);
     }
 
     window.dpfInsertChip = function(btn) {
@@ -1767,6 +1837,301 @@ pub fn render_builder_script(
         return true;
     };
 
+    // ==================== MONDAY.COM BOARD INTEGRATION & COLUMN MAPPING ====================
+    function serializeMondayMappings() {
+        const out = [];
+        for (const r of state.mondayMappings) {
+            const colId = String(r.column_id || '').trim();
+            const src = String(r.source_field || '').trim();
+            const sval = String(r.static_value || '').trim();
+            const ctype = String(r.column_type || '').trim();
+            if (!colId) continue;
+            if (!src && !sval) continue;
+            out.push({
+                source_field: src || '__static__',
+                column_id: colId,
+                column_type: ctype === 'auto' ? '' : ctype,
+                static_value: src === '__static__' || !src ? sval : ''
+            });
+        }
+        return out;
+    }
+
+    function syncMondayVisualToJson() {
+        const el = document.getElementById('form_monday_column_mappings');
+        if (el) el.value = JSON.stringify(serializeMondayMappings(), null, 2);
+        state.mondayJsonDirty = false;
+    }
+
+    function buildMondaySourceOptions(selectedSrc) {
+        const opts = ['<option value="">Select source field...</option>'];
+        const seen = new Set();
+        opts.push('<optgroup label="Form Fields">');
+        state.fields.forEach(f => {
+            if (!f.name || seen.has(f.name)) return;
+            seen.add(f.name);
+            const lbl = f.label && f.label !== f.name ? `${f.label} (${f.name})` : f.name;
+            opts.push(`<option value="${esc(f.name)}" ${selectedSrc === f.name ? 'selected' : ''}>${esc(lbl)}</option>`);
+        });
+        opts.push('</optgroup>');
+        opts.push('<optgroup label="Static &amp; Attribution Metadata">');
+        MONDAY_SPECIAL_SOURCES.forEach(([k, lbl]) => {
+            seen.add(k);
+            opts.push(`<option value="${esc(k)}" ${selectedSrc === k ? 'selected' : ''}>${esc(lbl)}</option>`);
+        });
+        opts.push('</optgroup>');
+        if (selectedSrc && !seen.has(selectedSrc)) {
+            opts.push(`<option value="${esc(selectedSrc)}" selected>${esc(selectedSrc)}</option>`);
+        }
+        return opts.join('');
+    }
+
+    function updateMondayBoardDatalists(board) {
+        const groupsEl = document.getElementById('dpfMondayGroupsList');
+        const colsEl = document.getElementById('dpfMondayColumnsList');
+        state.mondayActiveGroups = Array.isArray(board && board.groups) ? board.groups : [];
+        state.mondayActiveColumns = Array.isArray(board && board.columns) ? board.columns : [];
+        if (groupsEl) {
+            groupsEl.innerHTML = state.mondayActiveGroups
+                .map(g => `<option value="${esc(g.id)}">${esc(g.title)} (${esc(g.id)})</option>`)
+                .join('');
+        }
+        if (colsEl) {
+            colsEl.innerHTML = state.mondayActiveColumns
+                .map(c => `<option value="${esc(c.id)}">${esc(c.title)} [${esc(c.type)}]</option>`)
+                .join('');
+        }
+        renderMondayMappings();
+    }
+
+    function renderMondayMappings() {
+        const wrap = document.getElementById('dpfMondayColumnMappingsList');
+        if (!wrap) return;
+        if (!state.mondayMappings.length) {
+            wrap.innerHTML = '<div class="dpf-ghl-empty">No board column mappings yet. Click <strong>+ Add Column Mapping</strong> (or set Column ID directly on individual fields in the Form Fields tab).</div>';
+            return;
+        }
+        const knownColMap = new Map(state.mondayActiveColumns.map(c => [c.id, c]));
+        wrap.innerHTML = state.mondayMappings.map((row, idx) => {
+            const isStatic = row.source_field === '__static__' || (!row.source_field && !!row.static_value);
+            const ctype = row.column_type || 'auto';
+            const colPickerHtml = state.mondayActiveColumns.length
+                ? `<select class="form-select" aria-label="Monday column" style="min-height:30px;font-size:12.5px;" onchange="dpfUpdateMondayMapping(${idx}, 'column_id', this.value, true)">
+                        <option value="">Select column...</option>
+                        ${state.mondayActiveColumns.map(c => `<option value="${esc(c.id)}" ${row.column_id === c.id ? 'selected' : ''}>${esc(c.title)} (${esc(c.id)} · ${esc(c.type)})</option>`).join('')}
+                        ${row.column_id && !knownColMap.has(row.column_id) ? `<option value="${esc(row.column_id)}" selected>${esc(row.column_id)}</option>` : ''}
+                   </select>`
+                : `<input type="text" class="form-input" list="dpfMondayColumnsList" aria-label="Monday column ID" style="padding:4px 8px;font-family:var(--font-mono);font-size:12px;" value="${esc(row.column_id || '')}" placeholder="column_id (e.g. email_mk1)" oninput="dpfUpdateMondayMapping(${idx}, 'column_id', this.value, false)" />`;
+            return `
+            <div class="dpf-ghl-tag-row" data-monday-col-row="${idx}">
+                <select class="form-select" aria-label="Source field" style="min-height:30px;font-size:12.5px;" onchange="dpfUpdateMondayMapping(${idx}, 'source_field', this.value, true)">
+                    ${buildMondaySourceOptions(row.source_field)}
+                </select>
+                ${isStatic
+                    ? `<input type="text" class="form-input" aria-label="Static value" style="padding:4px 8px;font-size:12.5px;" value="${esc(row.static_value || '')}" placeholder="Static value (e.g. New Lead)" oninput="dpfUpdateMondayMapping(${idx}, 'static_value', this.value, false)" />`
+                    : colPickerHtml}
+                ${isStatic
+                    ? colPickerHtml
+                    : `<select class="form-select" aria-label="Monday column type" style="min-height:30px;font-size:12.5px;" onchange="dpfUpdateMondayMapping(${idx}, 'column_type', this.value, false)">
+                        ${MONDAY_COLUMN_TYPES.map(([k, lbl]) => `<option value="${esc(k)}" ${ctype === k ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}
+                       </select>`}
+                ${isStatic
+                    ? `<select class="form-select" aria-label="Monday column type" style="min-height:30px;font-size:12.5px;" onchange="dpfUpdateMondayMapping(${idx}, 'column_type', this.value, false)">
+                        ${MONDAY_COLUMN_TYPES.map(([k, lbl]) => `<option value="${esc(k)}" ${ctype === k ? 'selected' : ''}>${esc(lbl)}</option>`).join('')}
+                       </select>`
+                    : `<span style="font-size:11.5px;color:var(--ink-muted);font-family:var(--font-mono);white-space:nowrap;">&rarr; ${esc(row.column_id || 'column')}</span>`}
+                <button type="button" class="dpf-mini-btn dpf-mini-btn-danger" title="Remove column mapping" onclick="dpfRemoveMondayMapping(${idx})">&times;</button>
+            </div>`;
+        }).join('');
+    }
+
+    window.dpfAddMondayMapping = function() {
+        const usedFields = new Set(state.mondayMappings.map(r => r.source_field));
+        const nextField = (state.fields.find(f => f.name && !usedFields.has(f.name)) || state.fields[0])?.name || '';
+        state.mondayMappings.push({ source_field: nextField, column_id: '', column_type: 'auto', static_value: '' });
+        syncMondayVisualToJson();
+        dpfMarkDirty();
+        renderMondayMappings();
+    };
+
+    window.dpfUpdateMondayMapping = function(idx, key, val, rerender) {
+        if (!state.mondayMappings[idx]) return;
+        state.mondayMappings[idx][key] = val;
+        if (key === 'column_id' && state.mondayActiveColumns.length) {
+            const matched = state.mondayActiveColumns.find(c => c.id === val);
+            if (matched && matched.type) {
+                const known = new Set(MONDAY_COLUMN_TYPES.map(([k]) => k));
+                if (known.has(matched.type)) {
+                    state.mondayMappings[idx].column_type = matched.type;
+                }
+            }
+        }
+        syncMondayVisualToJson();
+        dpfMarkDirty();
+        if (rerender) renderMondayMappings();
+    };
+
+    window.dpfRemoveMondayMapping = function(idx) {
+        state.mondayMappings.splice(idx, 1);
+        syncMondayVisualToJson();
+        dpfMarkDirty();
+        renderMondayMappings();
+    };
+
+    window.dpfOnMondayJsonInput = function() {
+        state.mondayJsonDirty = true;
+        dpfMarkDirty();
+    };
+
+    window.dpfApplyMondayJsonToVisual = function(silent) {
+        const raw = (document.getElementById('form_monday_column_mappings')?.value || '').trim();
+        if (!raw) {
+            state.mondayMappings = [];
+            syncMondayVisualToJson();
+            renderMondayMappings();
+            return true;
+        }
+        try {
+            const parsed = JSON.parse(raw);
+            if (!Array.isArray(parsed)) {
+                showToast('Invalid Monday.com Column Mappings JSON: expected an array', true);
+                return false;
+            }
+            state.mondayMappings = parsed.map(normalizeMondayMapping);
+            syncMondayVisualToJson();
+            renderMondayMappings();
+            if (!silent) showToast('Synced Monday.com JSON to visual rows');
+            return true;
+        } catch (e) {
+            showToast('Invalid Monday.com Column Mappings JSON: ' + e.message, true);
+            return false;
+        }
+    };
+
+    window.dpfSelectMondayBoard = function(boardId) {
+        const inp = document.getElementById('form_monday_board_id');
+        if (inp && boardId) {
+            inp.value = boardId;
+            dpfMarkDirty();
+        }
+        const found = state.mondayBoards.find(b => String(b.id) === String(boardId));
+        if (found) {
+            updateMondayBoardDatalists(found);
+            const note = document.getElementById('dpfMondayStatusNote');
+            if (note) {
+                note.className = 'dpf-ghl-creds-note is-ready';
+                note.textContent = `Board "${found.name}" loaded: ${found.groups.length} group(s), ${found.columns.length} writable column(s).`;
+            }
+        }
+    };
+
+    window.dpfLoadMondayBoards = async function() {
+        const btn = document.getElementById('dpfLoadMondayBoardsBtn');
+        const note = document.getElementById('dpfMondayStatusNote');
+        if (btn) btn.disabled = true;
+        if (note) {
+            note.className = 'dpf-ghl-creds-note';
+            note.textContent = 'Loading boards and columns from Monday.com...';
+        }
+        try {
+            const apiVersion = (document.getElementById('form_monday_api_version')?.value || '').trim() || 'current';
+            const res = await fetch('/wp-json/daypress/v1/integrations/monday/boards', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-WP-Nonce': (window.wpApiSettings && window.wpApiSettings.nonce) || ''
+                },
+                body: JSON.stringify({
+                    form_id: state.formId > 0 ? state.formId : undefined,
+                    api_version: apiVersion
+                })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && Array.isArray(data.boards)) {
+                state.mondayBoards = data.boards;
+                const picker = document.getElementById('dpfMondayBoardPicker');
+                const currentBoardId = (document.getElementById('form_monday_board_id')?.value || '').trim();
+                if (picker) {
+                    picker.style.display = 'block';
+                    picker.innerHTML = '<option value="">Choose a loaded board...</option>' +
+                        data.boards.map(b => `<option value="${esc(b.id)}" ${String(b.id) === currentBoardId ? 'selected' : ''}>${esc(b.name)} (#${esc(b.id)})</option>`).join('');
+                }
+                const matched = data.boards.find(b => String(b.id) === currentBoardId) || data.boards[0];
+                if (matched) {
+                    if (!currentBoardId) {
+                        const inp = document.getElementById('form_monday_board_id');
+                        if (inp) inp.value = matched.id;
+                        if (picker) picker.value = matched.id;
+                        dpfMarkDirty();
+                    }
+                    updateMondayBoardDatalists(matched);
+                }
+                if (note) {
+                    note.className = 'dpf-ghl-creds-note is-ready';
+                    note.textContent = `Loaded ${data.boards.length} active board(s) from Monday.com.`;
+                }
+                showToast(`Loaded ${data.boards.length} Monday.com board(s)`);
+            } else {
+                const msg = data.message || data.error || 'Failed to load Monday.com boards';
+                if (note) {
+                    note.className = 'dpf-ghl-creds-note is-missing';
+                    note.textContent = msg;
+                }
+                showToast(msg, true);
+            }
+        } catch (_) {
+            showToast('Network error loading Monday.com boards', true);
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    };
+
+    window.dpfLoadMondayBoardDetails = async function() {
+        const boardId = (document.getElementById('form_monday_board_id')?.value || '').trim();
+        if (!boardId) {
+            return window.dpfLoadMondayBoards();
+        }
+        const btn = document.getElementById('dpfInspectMondayBoardBtn');
+        const note = document.getElementById('dpfMondayStatusNote');
+        if (btn) btn.disabled = true;
+        try {
+            const apiVersion = (document.getElementById('form_monday_api_version')?.value || '').trim() || 'current';
+            const res = await fetch('/wp-json/daypress/v1/integrations/monday/boards', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-WP-Nonce': (window.wpApiSettings && window.wpApiSettings.nonce) || ''
+                },
+                body: JSON.stringify({
+                    form_id: state.formId > 0 ? state.formId : undefined,
+                    board_id: boardId,
+                    api_version: apiVersion
+                })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && Array.isArray(data.boards) && data.boards.length > 0) {
+                const board = data.boards[0];
+                updateMondayBoardDatalists(board);
+                if (note) {
+                    note.className = 'dpf-ghl-creds-note is-ready';
+                    note.textContent = `Board "${board.name}" inspected: ${board.groups.length} group(s), ${board.columns.length} writable column(s).`;
+                }
+                showToast(`Loaded ${board.columns.length} columns for "${board.name}"`);
+            } else {
+                const msg = data.message || data.error || 'Board not found or inaccessible';
+                if (note) {
+                    note.className = 'dpf-ghl-creds-note is-missing';
+                    note.textContent = msg;
+                }
+                showToast(msg, true);
+            }
+        } catch (_) {
+            showToast('Network error inspecting Monday.com board', true);
+        } finally {
+            if (btn) btn.disabled = false;
+        }
+    };
+
     // ==================== EMBED & LINK TAB ====================
     function renderEmbedTab() {
         const fid = state.formId;
@@ -1924,6 +2289,7 @@ pub fn render_builder_script(
             renderMergeTagBars();
             renderCondRoutes();
             renderGhlEditors();
+            renderMondayMappings();
             dpfCloseSchemaModal();
             showToast('Schema applied to builder');
         } catch (e) {
@@ -1996,6 +2362,11 @@ pub fn render_builder_script(
             if (!window.dpfApplyGhlJsonToVisual(true, true)) return false;
         }
         syncGhlVisualToJson();
+        if (state.mondayJsonDirty) {
+            if (!window.dpfApplyMondayJsonToVisual(true)) return false;
+        }
+        syncMondayVisualToJson();
+        const monday_column_mappings = serializeMondayMappings();
         const ghl_standard_field_map = parseJsonSafe('form_ghl_standard_map', {}, 'GHL Standard Field Map JSON', 'stringMap');
         if (ghl_standard_field_map === null) return false;
         const ghl_attribution_field_map = parseJsonSafe('form_ghl_attribution_map', {}, 'GHL Attribution Field Map JSON', 'stringMap');
@@ -2048,7 +2419,17 @@ pub fn render_builder_script(
             ghl_tag_rules,
             ghl_standard_field_map,
             ghl_attribution_field_map,
-            ghl_note_template: document.getElementById('form_ghl_note_template')?.value || ''
+            ghl_note_template: document.getElementById('form_ghl_note_template')?.value || '',
+            monday_enabled: !!document.getElementById('form_monday_enabled')?.checked,
+            monday_dry_run: !!document.getElementById('form_monday_dry_run')?.checked,
+            monday_board_id: (document.getElementById('form_monday_board_id')?.value || '').trim(),
+            monday_group_id: (document.getElementById('form_monday_group_id')?.value || '').trim(),
+            monday_item_name_template: (document.getElementById('form_monday_item_name_template')?.value || '').trim(),
+            monday_api_version: (document.getElementById('form_monday_api_version')?.value || '').trim() || 'current',
+            monday_create_labels_if_missing: document.getElementById('form_monday_create_labels')?.checked !== false,
+            monday_column_mappings,
+            monday_create_update_note: document.getElementById('form_monday_create_update_note')?.checked !== false,
+            monday_update_template: document.getElementById('form_monday_update_template')?.value || ''
         });
 
         const btn = document.getElementById('dpfSaveBtn');
@@ -2104,7 +2485,7 @@ pub fn render_builder_script(
     };
 
     window.retryCrmJob = async function(jobId) {
-        showToast('Retrying GoHighLevel CRM sync job #' + jobId + '...');
+        showToast('Retrying CRM sync job #' + jobId + '...');
         const res = await fetch('/wp-json/daypress/v1/integrations/ghl/retry/' + jobId, { method: 'POST' });
         const data = await res.json().catch(() => ({}));
         if (res.ok && data.success) {
@@ -2132,6 +2513,7 @@ pub fn render_builder_script(
         renderMergeTagBars();
         renderCondRoutes();
         renderGhlEditors();
+        renderMondayMappings();
         window.dpfRenderAutoRespPreview();
     });
 })();

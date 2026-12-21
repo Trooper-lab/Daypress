@@ -683,7 +683,7 @@ fn daypress_v1_routes() -> Router<Database> {
             "/migration/signoff",
             get(migration_corpus_signoff_v1_handler).post(migration_corpus_signoff_v1_handler),
         )
-        // GoHighLevel (LeadConnector v2) CRM Integration & Retry Queue
+        // GoHighLevel (LeadConnector v2) & Monday.com CRM Integration & Retry Queue
         .route(
             "/integrations/ghl/test",
             axum::routing::post(test_ghl_connection_v1_handler),
@@ -691,6 +691,22 @@ fn daypress_v1_routes() -> Router<Database> {
         .route("/integrations/ghl/queue", get(list_ghl_queue_v1_handler))
         .route(
             "/integrations/ghl/retry/{job_id}",
+            axum::routing::post(retry_ghl_job_v1_handler),
+        )
+        .route(
+            "/integrations/monday/test",
+            axum::routing::post(test_monday_connection_v1_handler),
+        )
+        .route(
+            "/integrations/monday/boards",
+            axum::routing::post(list_monday_boards_v1_handler),
+        )
+        .route(
+            "/integrations/monday/queue",
+            get(list_monday_queue_v1_handler),
+        )
+        .route(
+            "/integrations/monday/retry/{job_id}",
             axum::routing::post(retry_ghl_job_v1_handler),
         )
 }

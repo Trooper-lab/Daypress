@@ -14,6 +14,7 @@ pub const CANONICAL_SECRET_KEYS: &[&str] = &[
     "ghl_location_id",
     "ghl_api_token",
     "ghl_webhook_signing_secret",
+    "monday_api_token",
     "captcha_secret_key",
     "email_postmark_token",
     "email_resend_api_key",

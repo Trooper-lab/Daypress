@@ -896,4 +896,25 @@ impl crate::ports::output::OptionRepository for Database {
         })??;
         serde_json::to_value(outcome).map_err(|e| DomainError::Internal(e.to_string()))
     }
+
+    fn manage_monday_integration_json(
+        &self,
+        payload: &serde_json::Value,
+    ) -> DomainResult<serde_json::Value> {
+        let db = self.clone();
+        let args = payload.clone();
+        let handle = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| DomainError::Internal(format!("Tokio runtime init failed: {e}")))?;
+            rt.block_on(crate::integrations::monday::handle_monday_mcp_action(
+                &db, &args,
+            ))
+            .map_err(|e| DomainError::Validation(e.to_string()))
+        });
+        handle.join().map_err(|_| {
+            DomainError::Internal("Monday.com MCP worker thread panicked".to_string())
+        })?
+    }
 }

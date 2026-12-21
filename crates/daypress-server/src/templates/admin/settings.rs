@@ -1350,6 +1350,7 @@ pub fn render_settings_privacy_view_with_secrets(
     let (ghl_loc_badge, ghl_loc_ph) = secret_meta("ghl_location_id");
     let (ghl_tok_badge, ghl_tok_ph) = secret_meta("ghl_api_token");
     let (ghl_wh_badge, ghl_wh_ph) = secret_meta("ghl_webhook_signing_secret");
+    let (monday_tok_badge, monday_tok_ph) = secret_meta("monday_api_token");
 
     let payment_origins_csv = escape_html(&privacy.permissions_policy_payment_origins.join(", "));
 
@@ -1358,7 +1359,7 @@ pub fn render_settings_privacy_view_with_secrets(
         <div class="page-header">
             <div>
                 <h1 class="page-title">Privacy, Tracking &amp; Integration Secrets</h1>
-                <p class="page-subtitle">Configure GDPR Cookie Consent Mode v2, first-party tag &amp; conversion tracking, global widgets, and encrypted GoHighLevel secrets</p>
+                <p class="page-subtitle">Configure GDPR Cookie Consent Mode v2, first-party tag &amp; conversion tracking, global widgets, and encrypted GoHighLevel &amp; Monday.com secrets</p>
             </div>
             <div>
                 <button type="button" class="btn btn-primary" onclick="document.getElementById('privacyFormSubmit').click()">Save Changes</button>
@@ -1614,6 +1615,35 @@ pub fn render_settings_privacy_view_with_secrets(
             </div>
 
             <div class="day-card" style="margin-bottom: 20px;">
+                <div class="day-card-header" style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                    <h2 class="day-card-title">Monday.com Board Integration Secret</h2>
+                    <span class="badge badge-published">AEAD ChaCha20-Poly1305</span>
+                </div>
+                <div class="day-card-body">
+                    <p style="font-size: 13px; color: var(--ink-muted); line-height: 1.6; margin-bottom: 16px;">
+                        Store your Monday.com Personal or App API v2 Token (encrypted at rest in <code>daypress_site_secrets</code>) to push FormStudio submissions directly to Monday.com boards. Create a token in Monday.com under <strong>Avatar &rarr; Developers &rarr; My Access Tokens</strong>.
+                    </p>
+                    <div style="max-width: 540px; margin-bottom: 16px;">
+                        <div class="form-group" style="margin-bottom:0;">
+                            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                                <label class="form-label" for="secret_monday_api_token" style="margin-bottom:0;">Monday.com API v2 Token</label>
+                                {monday_tok_badge}
+                            </div>
+                            <div style="display:flex;gap:6px;">
+                                <input type="password" id="secret_monday_api_token" class="form-input" style="font-family:var(--font-mono);" value="" autocomplete="new-password" placeholder="{monday_tok_ph}">
+                                <button type="button" class="btn btn-secondary" onclick="clearSingleSecret('monday_api_token')" title="Clear stored secret">Clear</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+                        <button type="button" class="btn btn-primary" onclick="saveMondaySecret()">Save Monday.com Token</button>
+                        <button type="button" class="btn btn-secondary" onclick="testMondayConnection()">Test Monday.com Connection</button>
+                        <span id="mondaySecretsResult" style="font-size:13px;color:var(--ink-muted);"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="day-card" style="margin-bottom: 20px;">
                 <div class="day-card-header"><h2 class="day-card-title">Change your Privacy Policy page</h2></div>
                 <div class="day-card-body">
                     <p style="font-size: 13.5px; color: var(--ink-muted); line-height: 1.6; margin-bottom: 16px;">
@@ -1717,7 +1747,7 @@ pub fn render_settings_privacy_view_with_secrets(
             }}
 
             async function clearSingleSecret(key) {{
-                const out = document.getElementById('ghlSecretsResult');
+                const out = document.getElementById(key === 'monday_api_token' ? 'mondaySecretsResult' : 'ghlSecretsResult');
                 const res = await fetch('/d-admin/api/secrets', {{
                     method: 'POST',
                     headers: {{
@@ -1760,6 +1790,61 @@ pub fn render_settings_privacy_view_with_secrets(
                     out.style.color = 'var(--oxide)';
                     out.textContent = data.message || 'GHL connection test failed.';
                     showToast('GHL connection failed', true);
+                }}
+            }}
+
+            async function saveMondaySecret() {{
+                const out = document.getElementById('mondaySecretsResult');
+                const el = document.getElementById('secret_monday_api_token');
+                const token = el ? el.value.trim() : '';
+                if (!token) {{
+                    showToast('Enter a Monday.com API token first');
+                    return;
+                }}
+                out.style.color = 'var(--ink-muted)';
+                out.textContent = 'Encrypting & storing Monday.com token...';
+                const res = await fetch('/d-admin/api/secrets', {{
+                    method: 'POST',
+                    headers: {{
+                        'Content-Type': 'application/json',
+                        'X-WP-Nonce': (window.wpApiSettings && window.wpApiSettings.nonce) || ''
+                    }},
+                    body: JSON.stringify({{ secrets: {{ monday_api_token: token }} }})
+                }});
+                const data = await res.json().catch(() => ({{}}));
+                if (res.ok) {{
+                    applySecretMetadataBadges(data.keys);
+                    out.style.color = 'var(--moss)';
+                    out.textContent = '✓ Monday.com token encrypted and persisted in SQLite.';
+                    showToast('✓ Monday.com token encrypted & saved!');
+                }} else {{
+                    out.style.color = 'var(--oxide)';
+                    out.textContent = data.message || 'Failed to save Monday.com token.';
+                    showToast('Failed to save Monday.com token', true);
+                }}
+            }}
+
+            async function testMondayConnection() {{
+                const out = document.getElementById('mondaySecretsResult');
+                out.style.color = 'var(--ink-muted)';
+                out.textContent = 'Testing Monday.com GraphQL API v2 connection...';
+                const res = await fetch('/wp-json/daypress/v1/integrations/monday/test', {{
+                    method: 'POST',
+                    headers: {{
+                        'Content-Type': 'application/json',
+                        'X-WP-Nonce': (window.wpApiSettings && window.wpApiSettings.nonce) || ''
+                    }},
+                    body: JSON.stringify({{}})
+                }});
+                const data = await res.json().catch(() => ({{}}));
+                if (res.ok && data.connected) {{
+                    out.style.color = 'var(--moss)';
+                    out.textContent = '✓ ' + (data.message || 'Connected');
+                    showToast('✓ Monday.com connection verified!');
+                }} else {{
+                    out.style.color = 'var(--oxide)';
+                    out.textContent = data.message || 'Monday.com connection test failed.';
+                    showToast('Monday.com connection failed', true);
                 }}
             }}
 
@@ -1891,6 +1976,8 @@ pub fn render_settings_privacy_view_with_secrets(
         ghl_tok_ph = escape_html(&ghl_tok_ph),
         ghl_wh_badge = ghl_wh_badge,
         ghl_wh_ph = escape_html(&ghl_wh_ph),
+        monday_tok_badge = monday_tok_badge,
+        monday_tok_ph = escape_html(&monday_tok_ph),
     );
 
     render_admin_shell("privacy", "Privacy Settings", &body, settings)

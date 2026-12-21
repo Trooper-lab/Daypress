@@ -38,7 +38,7 @@ pub fn render_forms_overview(
         let fsettings: FormSettings = serde_json::from_str(&f.settings_json).unwrap_or_default();
         let max_step = fields.iter().map(|fld| fld.step.max(1)).max().unwrap_or(1);
         let is_multistep = max_step > 1;
-        let is_crm = fsettings.ghl_enabled;
+        let is_crm = fsettings.ghl_enabled || fsettings.monday_enabled;
         let form_places = placements.get(&f.id).cloned().unwrap_or_default();
         let is_unlinked = form_places.is_empty();
 
@@ -71,11 +71,21 @@ pub fn render_forms_overview(
         if fsettings.lead_scoring_enabled {
             pills.push_str(r#"<span class="dpf-meta-pill dpf-meta-pill-amber">Scoring</span>"#);
         }
-        if is_crm {
+        if fsettings.ghl_enabled {
             let label = if fsettings.ghl_dry_run {
                 "GHL Dry-Run"
             } else {
                 "GHL Sync"
+            };
+            pills.push_str(&format!(
+                r#"<span class="dpf-meta-pill dpf-meta-pill-green">{label}</span>"#
+            ));
+        }
+        if fsettings.monday_enabled {
+            let label = if fsettings.monday_dry_run {
+                "Monday Dry-Run"
+            } else {
+                "Monday Sync"
             };
             pills.push_str(&format!(
                 r#"<span class="dpf-meta-pill dpf-meta-pill-green">{label}</span>"#
@@ -223,7 +233,7 @@ pub fn render_forms_overview(
             r#"<a href="/d-admin/forms/entries?status=failed_email" style="color: var(--danger); font-weight: 500;">{failed_email_count} failed email(s) need retry</a>"#
         )
     } else if crm_synced_count > 0 {
-        format!("{crm_synced_count} form(s) synced to GoHighLevel CRM")
+        format!("{crm_synced_count} form(s) synced to CRM / Monday.com")
     } else {
         "All form deliveries healthy".to_string()
     };

@@ -737,6 +737,8 @@ fn dispatch_tool_call(
                 preset_settings
             };
             settings.captcha_secret_key.clear();
+            // Never allow MCP to redirect Monday.com API traffic to an arbitrary host.
+            settings.monday_api_url_override = None;
             let req = crate::domain::models::CreateFormRequest {
                 id: args.get("id").and_then(Value::as_i64),
                 title,
@@ -798,6 +800,7 @@ fn dispatch_tool_call(
             let attach_post_id = validate_optional_attach_target(service, &args)?;
             let prev_settings: crate::domain::models::FormSettings =
                 serde_json::from_str(&existing.settings_json).unwrap_or_default();
+            let prev_monday_api_url = prev_settings.monday_api_url_override.clone();
             let mut settings = if let Some(s) = args.get("settings").filter(|v| !v.is_null()) {
                 crate::api::daypress_v1::forms::merge_form_settings_json(&prev_settings, s)
                     .map_err(DomainError::Validation)?
@@ -805,6 +808,8 @@ fn dispatch_tool_call(
                 prev_settings
             };
             settings.captcha_secret_key.clear();
+            // Preserve existing operator override; never allow MCP to redirect Monday.com API traffic.
+            settings.monday_api_url_override = prev_monday_api_url;
             let saved_id = service.options_repo().save_form_record(
                 &crate::domain::models::CreateFormRequest {
                     id: Some(id),
@@ -1132,6 +1137,9 @@ fn dispatch_tool_call(
             let subject = args.get("subject").and_then(Value::as_str);
             service.options_repo().send_test_email_json(to, subject)
         }
+        "daypress_manage_monday_integration" => {
+            service.options_repo().manage_monday_integration_json(&args)
+        }
         unknown => Err(DomainError::NotFound(format!(
             "Unknown MCP tool: {unknown}"
         ))),
@@ -1165,6 +1173,44 @@ pub async fn handle_http_mcp(
                     result: Some(json!({
                         "content": [{ "type": "text", "text": text }],
                         "isError": !outcome.success,
+                    })),
+                    error: None,
+                }
+            }
+            Err(e) => JsonRpcResponse {
+                jsonrpc: "2.0".into(),
+                id,
+                result: Some(json!({
+                    "content": [{ "type": "text", "text": e.to_string() }],
+                    "isError": true,
+                })),
+                error: None,
+            },
+        };
+        return Json(resp);
+    }
+
+    // Handle async Monday.com MCP tool directly on the Tokio runtime without spawning a helper thread.
+    if req.method == "tools/call"
+        && req.params.get("name").and_then(Value::as_str)
+            == Some("daypress_manage_monday_integration")
+    {
+        let id = req.id.unwrap_or(Value::Null);
+        let args = req
+            .params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let resp = match crate::integrations::monday::handle_monday_mcp_action(&db, &args).await {
+            Ok(outcome) => {
+                let text = serde_json::to_string_pretty(&outcome).unwrap_or_default();
+                let is_err = outcome.get("success").and_then(Value::as_bool) == Some(false);
+                JsonRpcResponse {
+                    jsonrpc: "2.0".into(),
+                    id,
+                    result: Some(json!({
+                        "content": [{ "type": "text", "text": text }],
+                        "isError": is_err,
                     })),
                     error: None,
                 }
@@ -1568,10 +1614,10 @@ mod tests {
             assert!(resp.result.unwrap()[key].is_array());
         }
 
-        // 3. Verify all 53 tools in manifest are valid and wired in dispatch_tool_call
+        // 3. Verify all 54 tools in manifest are valid and wired in dispatch_tool_call
         let manifest = mcp_tools_manifest();
         let tools = manifest["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 53, "Expected exactly 53 MCP tools in manifest");
+        assert_eq!(tools.len(), 54, "Expected exactly 54 MCP tools in manifest");
         assert!(tools.iter().any(|t| t["name"] == "daypress_attach_form"));
         assert!(tools.iter().any(|t| t["name"] == "daypress_delete_form"));
         assert!(tools
@@ -1583,6 +1629,9 @@ mod tests {
         assert!(tools
             .iter()
             .any(|t| t["name"] == "daypress_send_test_email"));
+        assert!(tools
+            .iter()
+            .any(|t| t["name"] == "daypress_manage_monday_integration"));
 
         for tool in tools {
             let name = tool["name"].as_str().expect("tool name");

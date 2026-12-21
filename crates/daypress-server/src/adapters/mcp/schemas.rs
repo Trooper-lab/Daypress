@@ -207,8 +207,8 @@ pub fn mcp_tools_manifest() -> Value {
                     "properties": {
                         "title": { "type": "string" },
                         "preset": { "type": "string", "description": "Optional starter template ('contact', 'quote', 'callback', 'newsletter', 'application', 'blank') used when fields is omitted" },
-                        "fields": { "type": "array", "description": "Array of FormFieldSchema objects (required unless preset is provided)" },
-                        "settings": { "type": "object", "description": "Optional FormSettings object" },
+                        "fields": { "type": "array", "description": "Array of FormFieldSchema objects (required unless preset is provided). Supports optional ghl_custom_field_key, ghl_custom_field_id, monday_column_id, and monday_column_type." },
+                        "settings": { "type": "object", "description": "Optional FormSettings object (email, webhook, GoHighLevel ghl_*, and Monday.com monday_enabled, monday_board_id, monday_group_id, monday_item_name_template, monday_column_mappings, monday_dry_run)" },
                         "attach_to_post_id": { "type": "integer", "description": "Optional page/post ID to immediately attach this form to" },
                         "attach_position": { "type": "string", "enum": ["append", "prepend"], "default": "append" },
                         "attach_heading": { "type": "string", "description": "Optional heading inserted above the attached form" }
@@ -705,6 +705,54 @@ pub fn mcp_tools_manifest() -> Value {
                     "properties": {
                         "to": { "type": "string", "description": "Recipient email address (defaults to site admin_email)." },
                         "subject": { "type": "string", "description": "Optional custom subject line." }
+                    }
+                }
+            },
+            {
+                "name": "daypress_manage_monday_integration",
+                "description": "Manage the Monday.com FormStudio integration securely: check masked token status & enabled forms ('status'), store an AEAD-encrypted API v2 token write-only ('set_token' — never echoed back), clear token ('clear_token'), test API v2 connectivity ('test'), fetch active boards or inspect a board's groups & column IDs/types ('list_boards'), inspect the Monday sync queue ('queue'), or retry a failed sync job ('retry'). Always locked to official api.monday.com with SSRF protection.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["status", "set_token", "clear_token", "test", "list_boards", "queue", "retry"],
+                            "default": "status",
+                            "description": "Operation to perform on the Monday.com integration."
+                        },
+                        "api_token": {
+                            "type": "string",
+                            "description": "Monday.com API v2 token for action='set_token'. Encrypted at rest with ChaCha20-Poly1305 AEAD and never returned in plaintext."
+                        },
+                        "form_id": {
+                            "type": "integer",
+                            "description": "Optional form ID for per-form token override (omitted = sitewide token)."
+                        },
+                        "board_id": {
+                            "type": "string",
+                            "description": "Optional numeric Monday.com board ID for action='list_boards' to inspect its groups and column IDs/types."
+                        },
+                        "api_version": {
+                            "type": "string",
+                            "description": "Optional Monday.com API-Version header (defaults to 'current')."
+                        },
+                        "job_id": {
+                            "type": "integer",
+                            "description": "Monday sync queue job ID for action='retry'."
+                        },
+                        "entry_id": {
+                            "type": "integer",
+                            "description": "Optional form entry ID filter for action='queue'."
+                        },
+                        "status": {
+                            "type": "string",
+                            "description": "Optional status filter for action='queue' ('pending', 'succeeded', 'dead_letter')."
+                        },
+                        "limit": {
+                            "type": "integer",
+                            "default": 50,
+                            "description": "Maximum number of queue rows to return for action='queue' (1..=200)."
+                        }
                     }
                 }
             }

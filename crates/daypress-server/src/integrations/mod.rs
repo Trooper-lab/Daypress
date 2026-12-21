@@ -1,3 +1,4 @@
-//! Native third-party integrations (e.g. GoHighLevel / LeadConnector v2).
+//! Native third-party integrations (GoHighLevel / LeadConnector v2, Monday.com).
 
 pub mod ghl;
+pub mod monday;

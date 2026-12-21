@@ -554,7 +554,17 @@ pub async fn process_due_crm_sync_jobs_once(
     };
     let count = jobs.len();
     for job in jobs {
-        execute_queued_ghl_job(db, &job, opts).await;
+        match job.provider.as_str() {
+            crate::integrations::monday::MONDAY_PROVIDER_NAME => {
+                let monday_opts = crate::integrations::monday::MondayClientOptions {
+                    allow_loopback: opts.allow_loopback,
+                };
+                crate::integrations::monday::execute_queued_monday_job(db, &job, monday_opts).await;
+            }
+            _ => {
+                execute_queued_ghl_job(db, &job, opts).await;
+            }
+        }
     }
     count
 }

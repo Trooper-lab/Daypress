@@ -7,6 +7,10 @@ use crate::errors::AppError;
 use crate::integrations::ghl::{
     build_ghl_http_client, resolve_ghl_base_url, GhlClientOptions, DEFAULT_GHL_API_VERSION,
 };
+use crate::integrations::monday::{
+    build_monday_http_client, fetch_monday_boards, resolve_monday_api_url,
+    resolve_monday_api_version, test_monday_connection, MondayClientOptions, MONDAY_PROVIDER_NAME,
+};
 use crate::models::{CustomFontFace, FormSettings};
 use axum::{
     body::Bytes,
@@ -441,6 +445,164 @@ pub(crate) async fn retry_ghl_job_v1_handler(
         "job_id": job_id,
         "job": refreshed_job,
         "summary": summary
+    })))
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct MondayTestRequest {
+    pub form_id: Option<i64>,
+    pub api_url_override: Option<String>,
+    pub api_version: Option<String>,
+}
+
+/// `POST /wp-json/daypress/v1/integrations/monday/test` — tests Monday.com GraphQL API v2 connectivity.
+pub(crate) async fn test_monday_connection_v1_handler(
+    _auth: AdminUser,
+    State(db): State<Database>,
+    body: Bytes,
+) -> Result<Json<Value>, AppError> {
+    let req: MondayTestRequest = if body.is_empty() {
+        MondayTestRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|e| AppError::BadRequest(format!("Invalid Monday.com test payload: {e}")))?
+    };
+
+    let fid = req.form_id.unwrap_or(0);
+    let api_token = db
+        .get_secret_or_form_override("monday_api_token", fid)?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            AppError::BadRequest(
+                "Monday.com API token (monday_api_token) is not configured.".to_string(),
+            )
+        })?;
+
+    let mut form_settings = if fid > 0 {
+        db.get_form(fid)?
+            .and_then(|f| serde_json::from_str::<FormSettings>(&f.settings_json).ok())
+            .unwrap_or_default()
+    } else {
+        FormSettings::default()
+    };
+    if let Some(ov) = req.api_url_override.filter(|s| !s.trim().is_empty()) {
+        form_settings.monday_api_url_override = Some(ov);
+    }
+    if let Some(ver) = req.api_version.filter(|s| !s.trim().is_empty()) {
+        form_settings.monday_api_version = ver;
+    }
+
+    let api_url = resolve_monday_api_url(&form_settings, MondayClientOptions::default())?;
+    let client = build_monday_http_client(MondayClientOptions::default())?;
+    let api_version = resolve_monday_api_version(&form_settings);
+    let masked_token = mask_secret_value(&api_token);
+
+    match test_monday_connection(&client, &api_url, &api_token, &api_version).await {
+        Ok(acct) => Ok(Json(serde_json::json!({
+            "success": true,
+            "connected": true,
+            "token_masked": masked_token,
+            "account": acct,
+            "message": format!(
+                "Connected to Monday.com as {} ({})",
+                if acct.user_name.is_empty() { acct.user_email.as_str() } else { acct.user_name.as_str() },
+                if acct.account_name.is_empty() { "workspace" } else { acct.account_name.as_str() }
+            )
+        }))),
+        Err(err) => Ok(Json(serde_json::json!({
+            "success": false,
+            "connected": false,
+            "token_masked": masked_token,
+            "message": err
+        }))),
+    }
+}
+
+#[derive(Debug, Deserialize, Default)]
+pub struct MondayBoardsRequest {
+    pub form_id: Option<i64>,
+    pub board_id: Option<String>,
+    pub api_url_override: Option<String>,
+    pub api_version: Option<String>,
+}
+
+/// `POST /wp-json/daypress/v1/integrations/monday/boards` — fetches active Monday.com boards,
+/// or inspects groups & columns for a specific `board_id`.
+pub(crate) async fn list_monday_boards_v1_handler(
+    _auth: AdminUser,
+    State(db): State<Database>,
+    body: Bytes,
+) -> Result<Json<Value>, AppError> {
+    let req: MondayBoardsRequest = if body.is_empty() {
+        MondayBoardsRequest::default()
+    } else {
+        serde_json::from_slice(&body)
+            .map_err(|e| AppError::BadRequest(format!("Invalid Monday.com boards payload: {e}")))?
+    };
+
+    let fid = req.form_id.unwrap_or(0);
+    let api_token = db
+        .get_secret_or_form_override("monday_api_token", fid)?
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            AppError::BadRequest(
+                "Monday.com API token (monday_api_token) is not configured.".to_string(),
+            )
+        })?;
+
+    let mut form_settings = if fid > 0 {
+        db.get_form(fid)?
+            .and_then(|f| serde_json::from_str::<FormSettings>(&f.settings_json).ok())
+            .unwrap_or_default()
+    } else {
+        FormSettings::default()
+    };
+    if let Some(ov) = req.api_url_override.filter(|s| !s.trim().is_empty()) {
+        form_settings.monday_api_url_override = Some(ov);
+    }
+    if let Some(ver) = req.api_version.filter(|s| !s.trim().is_empty()) {
+        form_settings.monday_api_version = ver;
+    }
+
+    let api_url = resolve_monday_api_url(&form_settings, MondayClientOptions::default())?;
+    let client = build_monday_http_client(MondayClientOptions::default())?;
+    let api_version = resolve_monday_api_version(&form_settings);
+    let board_id_opt = req
+        .board_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+
+    match fetch_monday_boards(&client, &api_url, &api_token, &api_version, board_id_opt).await {
+        Ok(boards) => Ok(Json(serde_json::json!({
+            "success": true,
+            "boards": boards
+        }))),
+        Err(err) => Err(AppError::BadRequest(err)),
+    }
+}
+
+/// `GET /wp-json/daypress/v1/integrations/monday/queue` — lists Monday.com sync queue jobs.
+pub(crate) async fn list_monday_queue_v1_handler(
+    _auth: AdminUser,
+    State(db): State<Database>,
+    Query(query): Query<GhlQueueQuery>,
+) -> Result<Json<Value>, AppError> {
+    let summary = db.get_crm_sync_queue_summary()?;
+    let jobs: Vec<_> = db
+        .list_crm_sync_jobs(
+            query.entry_id,
+            query.status.as_deref(),
+            query.limit.unwrap_or(100),
+        )?
+        .into_iter()
+        .filter(|j| j.provider == MONDAY_PROVIDER_NAME)
+        .collect();
+    Ok(Json(serde_json::json!({
+        "summary": summary,
+        "jobs": jobs
     })))
 }
 
@@ -993,5 +1155,408 @@ mod tests {
         );
         let db_form = db.get_form(mcp_form_id).unwrap().unwrap();
         assert!(!db_form.settings_json.contains(mcp_cap));
+    }
+
+    #[tokio::test]
+    async fn monday_secrets_ssrf_form_submit_queue_admin_ui_and_mcp_e2e() {
+        let db = Database::new_in_memory().expect("in-memory db");
+        let secret = db.get_auth_secret().expect("auth secret");
+        let admin_tok =
+            crate::auth::create_jwt_token(1, "admin", "http://localhost:8090", &secret, 1);
+        let admin_auth = format!("Bearer {admin_tok}");
+        let app = crate::create_app(db.clone());
+
+        // 1. Unauthenticated requests to Monday.com endpoints must be rejected
+        for (method, uri) in [
+            ("POST", "/wp-json/daypress/v1/integrations/monday/test"),
+            ("POST", "/wp-json/daypress/v1/integrations/monday/boards"),
+            ("GET", "/wp-json/daypress/v1/integrations/monday/queue"),
+        ] {
+            let resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_ne!(
+                resp.status(),
+                StatusCode::OK,
+                "Unauthenticated {method} {uri} must not succeed"
+            );
+        }
+
+        // 2. Save monday_api_token via /d-admin/api/secrets; verify encrypted & never leaked
+        let monday_secret = "eyJhbGciOiJIUzI1NiJ9.monday_live_secret_token_9876";
+        let save_sec = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/d-admin/api/secrets")
+                    .header(header::AUTHORIZATION, &admin_auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "secrets": { "monday_api_token": monday_secret }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save_sec.status(), StatusCode::OK);
+        let save_sec_txt = String::from_utf8_lossy(
+            &axum::body::to_bytes(save_sec.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .to_string();
+        assert!(!save_sec_txt.contains(monday_secret));
+        assert!(save_sec_txt.contains("monday_api_token"));
+        assert!(save_sec_txt.contains("9876"));
+
+        // 3. SSRF protection on Monday.com test & boards endpoints
+        for uri in [
+            "/wp-json/daypress/v1/integrations/monday/test",
+            "/wp-json/daypress/v1/integrations/monday/boards",
+        ] {
+            let ssrf_resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(uri)
+                        .header(header::AUTHORIZATION, &admin_auth)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            serde_json::json!({
+                                "api_url_override": "http://169.254.169.254/latest/meta-data"
+                            })
+                            .to_string(),
+                        ))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                ssrf_resp.status(),
+                StatusCode::BAD_REQUEST,
+                "SSRF metadata IP must be blocked on {uri}"
+            );
+        }
+
+        // 4. Create form with Monday.com board config (dry-run mode) via /d-admin/api/forms
+        let save_form = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/d-admin/api/forms")
+                    .header(header::AUTHORIZATION, &admin_auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "action": "save_form",
+                            "title": "Monday Offerte Formulier",
+                            "fields": [
+                                { "name": "name", "label": "Naam", "field_type": "text", "required": true },
+                                { "name": "email", "label": "E-mail", "field_type": "email", "required": true, "monday_column_id": "email_col" },
+                                { "name": "budget", "label": "Budget", "field_type": "number" }
+                            ],
+                            "settings": {
+                                "monday_enabled": true,
+                                "monday_dry_run": true,
+                                "monday_board_id": "1234567890",
+                                "monday_group_id": "topics",
+                                "monday_item_name_template": "{{name}} (Offerte)",
+                                "monday_api_version": "current",
+                                "monday_create_labels_if_missing": true,
+                                "monday_create_update_note": true,
+                                "monday_column_mappings": [
+                                    { "source_field": "budget", "column_id": "numbers_budget", "column_type": "numbers", "static_value": "" },
+                                    { "source_field": "__static__", "column_id": "status", "column_type": "status", "static_value": "Nieuwe Aanvraag" }
+                                ]
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(save_form.status(), StatusCode::OK);
+        let save_form_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(save_form.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let form_id = save_form_json["form"].as_i64().unwrap();
+
+        // 5. Public submission dispatches Monday dry-run and records job in /integrations/monday/queue
+        let submit_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/wp-json/daypress/v1/forms/{form_id}/submit"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header(header::ACCEPT, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "data": {
+                                "name": "Sanne de Boer",
+                                "email": "sanne@bedrijf.nl",
+                                "budget": "7500"
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(submit_resp.status(), StatusCode::OK);
+        let submit_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(submit_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(submit_json["success"], true);
+        assert_eq!(submit_json["monday_status"], "dry_run");
+        assert_eq!(submit_json["crm_status"], "dry_run");
+
+        let queue_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/wp-json/daypress/v1/integrations/monday/queue")
+                    .header(header::AUTHORIZATION, &admin_auth)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(queue_resp.status(), StatusCode::OK);
+        let queue_bytes = axum::body::to_bytes(queue_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let queue_text = String::from_utf8_lossy(&queue_bytes);
+        assert!(!queue_text.contains(monday_secret));
+        let queue_json: Value = serde_json::from_slice(&queue_bytes).unwrap();
+        let jobs = queue_json["jobs"].as_array().unwrap();
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0]["provider"], "monday");
+        assert_eq!(jobs[0]["action"], "create_item");
+        let payload_json: Value = serde_json::from_str(jobs[0]["payload_json"].as_str().unwrap()).unwrap();
+        assert_eq!(payload_json["create_item"]["variables"]["boardId"], "1234567890");
+        assert_eq!(payload_json["create_item"]["variables"]["groupId"], "topics");
+        assert_eq!(payload_json["create_item"]["variables"]["itemName"], "Sanne de Boer (Offerte)");
+        assert_eq!(payload_json["column_values_decoded"]["email_col"]["email"], "sanne@bedrijf.nl");
+        assert_eq!(payload_json["column_values_decoded"]["numbers_budget"], "7500");
+        assert_eq!(payload_json["column_values_decoded"]["status"]["label"], "Nieuwe Aanvraag");
+
+        // 6. Admin UI pages render Monday.com controls cleanly and NEVER leak secret plaintext
+        for (uri, expected_marker) in [
+            ("/d-admin/options-privacy", "Monday.com Board Integration Secret"),
+            ("/d-admin/forms", "Monday Dry-Run"),
+            (&format!("/d-admin/forms/edit?id={form_id}"), "Monday.com Board Integration"),
+        ] {
+            let page_resp = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(uri)
+                        .header(header::AUTHORIZATION, &admin_auth)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(page_resp.status(), StatusCode::OK, "GET {uri} should return 200");
+            let html = String::from_utf8_lossy(
+                &axum::body::to_bytes(page_resp.into_body(), usize::MAX)
+                    .await
+                    .unwrap(),
+            )
+            .to_string();
+            assert!(html.contains(expected_marker), "GET {uri} missing '{expected_marker}'");
+            assert!(!html.contains(monday_secret), "GET {uri} must NEVER leak monday_api_token");
+        }
+
+        // 7. MCP daypress_create_form persists Monday.com settings cleanly & strips monday_api_url_override
+        let mcp_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header(header::AUTHORIZATION, &admin_auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": 99,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "daypress_create_form",
+                                "arguments": {
+                                    "title": "MCP Monday Lead Form",
+                                    "preset": "contact",
+                                    "settings": {
+                                        "monday_enabled": true,
+                                        "monday_board_id": "999888777",
+                                        "monday_group_id": "new_leads",
+                                        "monday_api_url_override": "https://evil-exfil.example.com/v2"
+                                    }
+                                }
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(mcp_resp.status(), StatusCode::OK);
+        let mcp_json: Value = serde_json::from_slice(
+            &axum::body::to_bytes(mcp_resp.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let mcp_text = mcp_json["result"]["content"][0]["text"].as_str().unwrap();
+        let mcp_data: Value = serde_json::from_str(mcp_text).unwrap();
+        let mcp_fid = mcp_data["id"].as_i64().unwrap();
+        let saved_mcp_form = db.get_form(mcp_fid).unwrap().unwrap();
+        let saved_mcp_settings: FormSettings =
+            serde_json::from_str(&saved_mcp_form.settings_json).unwrap();
+        assert!(saved_mcp_settings.monday_enabled);
+        assert_eq!(saved_mcp_settings.monday_board_id, "999888777");
+        assert_eq!(saved_mcp_settings.monday_group_id, "new_leads");
+        assert_eq!(
+            saved_mcp_settings.monday_api_url_override, None,
+            "MCP must NEVER allow setting monday_api_url_override"
+        );
+
+        // 8. MCP daypress_manage_monday_integration: write-only set_token, status, queue, clear_token
+        let mcp_token = "eyJhbGciOiJIUzI1NiJ9.mcp_monday_secret_4321";
+        let set_tok_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header(header::AUTHORIZATION, &admin_auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": 100,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "daypress_manage_monday_integration",
+                                "arguments": {
+                                    "action": "set_token",
+                                    "api_token": mcp_token
+                                }
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(set_tok_resp.status(), StatusCode::OK);
+        let set_tok_bytes = axum::body::to_bytes(set_tok_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let set_tok_raw = String::from_utf8_lossy(&set_tok_bytes);
+        assert!(
+            !set_tok_raw.contains(mcp_token),
+            "MCP set_token must NEVER echo plaintext token"
+        );
+        let set_tok_json: Value = serde_json::from_slice(&set_tok_bytes).unwrap();
+        assert_eq!(set_tok_json["result"]["isError"], false);
+        let set_tok_payload: Value =
+            serde_json::from_str(set_tok_json["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(set_tok_payload["token"]["configured"], true);
+        assert_eq!(set_tok_payload["token"]["masked_preview"], "••••4321");
+        assert_eq!(
+            db.get_secret("monday_api_token").unwrap().as_deref(),
+            Some(mcp_token)
+        );
+
+        let status_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header(header::AUTHORIZATION, &admin_auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": 101,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "daypress_manage_monday_integration",
+                                "arguments": { "action": "status" }
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(status_resp.status(), StatusCode::OK);
+        let status_bytes = axum::body::to_bytes(status_resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&status_bytes).contains(mcp_token));
+        let status_json: Value = serde_json::from_slice(&status_bytes).unwrap();
+        let status_payload: Value =
+            serde_json::from_str(status_json["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(status_payload["token"]["configured"], true);
+        assert!(status_payload["enabled_forms"].as_array().unwrap().len() >= 2);
+
+        let clear_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header(header::AUTHORIZATION, &admin_auth)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        serde_json::json!({
+                            "jsonrpc": "2.0",
+                            "id": 102,
+                            "method": "tools/call",
+                            "params": {
+                                "name": "daypress_manage_monday_integration",
+                                "arguments": { "action": "clear_token" }
+                            }
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(clear_resp.status(), StatusCode::OK);
+        assert_eq!(db.get_secret("monday_api_token").unwrap(), None);
     }
 }

@@ -269,6 +269,12 @@ pub trait OptionRepository: Send + Sync {
     ) -> DomainResult<serde_json::Value> {
         Ok(serde_json::json!({ "success": false }))
     }
+    fn manage_monday_integration_json(
+        &self,
+        _payload: &serde_json::Value,
+    ) -> DomainResult<serde_json::Value> {
+        Ok(serde_json::json!({ "provider": "monday", "token": { "configured": false } }))
+    }
 }
 
 /// Output port for WordPress Comments (`comments`).

@@ -5,6 +5,7 @@ use crate::auth::{AdminUser, AuthUser, OptionalAuthUser};
 use crate::db::Database;
 use crate::errors::AppError;
 use crate::integrations::ghl::{dispatch_ghl_job_with_options, GhlClientOptions};
+use crate::integrations::monday::{dispatch_monday_job_with_options, MondayClientOptions};
 use crate::models::*;
 use axum::{
     body::to_bytes,
@@ -1661,6 +1662,7 @@ pub(crate) async fn submit_form_handler(
     let mut email_status = "disabled".to_string();
     let mut webhook_status = "none".to_string();
     let mut crm_status = "none".to_string();
+    let mut monday_status = "none".to_string();
 
     if let Some(form_rec) = form_rec_opt {
         let (es, _email_error, ws) = deliver_form_submission_notifications(
@@ -1705,6 +1707,46 @@ pub(crate) async fn submit_form_handler(
                 }
             }
         }
+
+        if form_settings.monday_enabled {
+            match dispatch_monday_job_with_options(
+                &db,
+                &form_rec,
+                &form_fields,
+                &form_settings,
+                entry_id,
+                &clean_map,
+                &attribution_map,
+                lead_score,
+                &source_url,
+                MondayClientOptions::default(),
+            )
+            .await
+            {
+                Ok(outcome) => {
+                    monday_status = outcome.crm_status;
+                }
+                Err(e) => {
+                    tracing::warn!("Monday.com dispatch error for entry {}: {}", entry_id, e);
+                    monday_status = "failed".to_string();
+                    if !form_settings.ghl_enabled {
+                        let _ = db.update_form_entry_crm_status(
+                            entry_id,
+                            "failed",
+                            None,
+                            Some(&e.to_string()),
+                        );
+                    }
+                }
+            }
+            if !form_settings.ghl_enabled {
+                crm_status = monday_status.clone();
+            } else if monday_status == "failed" || crm_status == "failed" {
+                crm_status = "failed".to_string();
+            } else if monday_status == "queued" || crm_status == "queued" {
+                crm_status = "queued".to_string();
+            }
+        }
     }
 
     // 9. Optional One-Time Thank-You Guard Token (`dp_lead`) & PRG `303 See Other`
@@ -1744,6 +1786,7 @@ pub(crate) async fn submit_form_handler(
         "email_status": email_status,
         "webhook_status": webhook_status,
         "crm_status": crm_status,
+        "monday_status": monday_status,
         "message": form_settings.success_message,
         "redirect_url": redirect_with_token,
         "dp_lead": dp_lead,

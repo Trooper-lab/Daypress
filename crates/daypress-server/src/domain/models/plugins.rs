@@ -207,6 +207,18 @@ pub struct GhlTagRule {
     pub rule_type: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct MondayColumnMapping {
+    #[serde(default)]
+    pub source_field: String,
+    #[serde(default)]
+    pub column_id: String,
+    #[serde(default)]
+    pub column_type: String,
+    #[serde(default)]
+    pub static_value: String,
+}
+
 pub fn default_font_weight() -> String {
     "400".to_string()
 }
@@ -299,6 +311,10 @@ pub struct FormFieldSchema {
     pub ghl_custom_field_key: String,
     #[serde(default)]
     pub ghl_custom_field_id: String,
+    #[serde(default)]
+    pub monday_column_id: String,
+    #[serde(default)]
+    pub monday_column_type: String,
 }
 
 pub fn default_max_file_size_mb() -> u32 {
@@ -353,6 +369,8 @@ impl Default for FormFieldSchema {
             threshold_rule: None,
             ghl_custom_field_key: String::new(),
             ghl_custom_field_id: String::new(),
+            monday_column_id: String::new(),
+            monday_column_type: String::new(),
         }
     }
 }
@@ -437,6 +455,29 @@ pub struct FormSettings {
     pub ghl_note_template: String,
     #[serde(default)]
     pub ghl_base_url_override: Option<String>,
+    // --- Monday.com Board Integration ---
+    #[serde(default)]
+    pub monday_enabled: bool,
+    #[serde(default)]
+    pub monday_dry_run: bool,
+    #[serde(default)]
+    pub monday_board_id: String,
+    #[serde(default)]
+    pub monday_group_id: String,
+    #[serde(default)]
+    pub monday_item_name_template: String,
+    #[serde(default = "default_monday_api_version")]
+    pub monday_api_version: String,
+    #[serde(default = "default_true_bool")]
+    pub monday_create_labels_if_missing: bool,
+    #[serde(default)]
+    pub monday_column_mappings: Vec<MondayColumnMapping>,
+    #[serde(default = "default_true_bool")]
+    pub monday_create_update_note: bool,
+    #[serde(default)]
+    pub monday_update_template: String,
+    #[serde(default)]
+    pub monday_api_url_override: Option<String>,
 }
 
 pub fn default_submit_label() -> String {
@@ -469,6 +510,10 @@ pub fn default_lead_score_formula() -> String {
 
 pub fn default_ghl_api_version() -> String {
     "2021-07-28".to_string()
+}
+
+pub fn default_monday_api_version() -> String {
+    "current".to_string()
 }
 
 impl Default for FormSettings {
@@ -511,6 +556,17 @@ impl Default for FormSettings {
             ghl_attribution_field_map: HashMap::new(),
             ghl_note_template: String::new(),
             ghl_base_url_override: None,
+            monday_enabled: false,
+            monday_dry_run: false,
+            monday_board_id: String::new(),
+            monday_group_id: String::new(),
+            monday_item_name_template: String::new(),
+            monday_api_version: default_monday_api_version(),
+            monday_create_labels_if_missing: true,
+            monday_column_mappings: Vec::new(),
+            monday_create_update_note: true,
+            monday_update_template: String::new(),
+            monday_api_url_override: None,
         }
     }
 }

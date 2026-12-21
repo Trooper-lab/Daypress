@@ -154,6 +154,18 @@ pub fn render_form_builder(
         "Live CRM sync requires both ghl_api_token and ghl_location_id in Privacy &amp; Secrets (Dry-Run works without credentials)."
     };
 
+    let (monday_token_ok, monday_token_badge) = resolve_ghl_secret_badge("monday_api_token");
+    let monday_creds_note_cls = if monday_token_ok {
+        "dpf-ghl-creds-note is-ready"
+    } else {
+        "dpf-ghl-creds-note is-missing"
+    };
+    let monday_creds_note_text = if monday_token_ok {
+        "Encrypted Monday.com API v2 token is ready. Use Load Boards &amp; Columns to inspect your workspace."
+    } else {
+        "Live Monday.com sync requires monday_api_token in Privacy &amp; Secrets (Dry-Run works without credentials)."
+    };
+
     let initial_fields_json =
         safe_inline_json(&serde_json::to_string(&fields_vec).unwrap_or_else(|_| "[]".to_string()));
     let initial_settings_json = safe_inline_json(
@@ -238,7 +250,10 @@ pub fn render_form_builder(
                 .contact_id
                 .as_deref()
                 .filter(|s| !s.is_empty())
-                .map(|c| format!(r#"<div style="font-family:var(--font-mono);">Contact: {}</div>"#, escape_html(c)))
+                .map(|c| {
+                    let lbl = if job.provider == "monday" { "Item" } else { "Contact" };
+                    format!(r#"<div style="font-family:var(--font-mono);">{lbl}: {}</div>"#, escape_html(c))
+                })
                 .unwrap_or_default(),
             err_html = if err_short.is_empty() {
                 String::new()
@@ -249,7 +264,7 @@ pub fn render_form_builder(
         ));
     }
     if crm_queue_rows.is_empty() {
-        crm_queue_rows = r#"<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:18px;">No GoHighLevel CRM sync jobs queued yet.</td></tr>"#.to_string();
+        crm_queue_rows = r#"<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:18px;">No CRM / Monday.com sync jobs queued yet.</td></tr>"#.to_string();
     }
 
     let id_badge_text = if edit_id > 0 {
@@ -284,6 +299,9 @@ pub fn render_form_builder(
             .unwrap_or_else(|_| "{}".to_string());
     let ghl_tag_rules_json = serde_json::to_string_pretty(&parsed_settings.ghl_tag_rules)
         .unwrap_or_else(|_| "[]".to_string());
+    let monday_column_mappings_json =
+        serde_json::to_string_pretty(&parsed_settings.monday_column_mappings)
+            .unwrap_or_else(|_| "[]".to_string());
     let step_titles_csv = escape_html(&parsed_settings.step_titles.join(", "));
 
     let builder_js = render_builder_script(
@@ -958,10 +976,106 @@ pub fn render_form_builder(
                         </div>
                     </div>
 
+                    <!-- Monday.com Board Integration -->
+                    <div class="day-card" style="margin-bottom: 0;">
+                        <div class="day-card-header" style="flex-wrap: wrap;">
+                            <h2 class="day-card-title">Monday.com Board Integration</h2>
+                            <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
+                                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; cursor: pointer;">
+                                    <input type="checkbox" id="form_monday_enabled" {monday_enabled_checked} onchange="dpfMarkDirty()" />
+                                    <span>Sync to Board</span>
+                                </label>
+                                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer;" title="Post a follow-up item Update comment containing all submitted fields, attribution, and lead score">
+                                    <input type="checkbox" id="form_monday_create_update_note" {monday_update_note_checked} onchange="dpfMarkDirty()" />
+                                    <span>Post Item Update</span>
+                                </label>
+                                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer;" title="Automatically create missing Status or Dropdown labels on the board when permitted">
+                                    <input type="checkbox" id="form_monday_create_labels" {monday_create_labels_checked} onchange="dpfMarkDirty()" />
+                                    <span>Auto-Create Labels</span>
+                                </label>
+                                <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer;">
+                                    <input type="checkbox" id="form_monday_dry_run" {monday_dry_run_checked} onchange="dpfMarkDirty()" />
+                                    <span>Dry-Run</span>
+                                </label>
+                            </div>
+                        </div>
+                        <div class="day-card-body" style="display: flex; flex-direction: column; gap: 16px;">
+                            <div class="dpf-ghl-creds-bar" id="dpfMondayCredsBar">
+                                <div class="dpf-ghl-creds-items">
+                                    <span class="dpf-ghl-cred-item">
+                                        <span>API Token</span>
+                                        <code>monday_api_token</code>
+                                        {monday_token_badge}
+                                    </span>
+                                </div>
+                                <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                                    <button type="button" id="dpfLoadMondayBoardsBtn" class="btn btn-secondary" style="min-height: 26px; padding: 3px 9px; font-size: 12px;" onclick="dpfLoadMondayBoards()">Load Boards &amp; Columns</button>
+                                    <a href="/d-admin/options-privacy" class="btn btn-secondary" style="min-height: 26px; padding: 3px 9px; font-size: 12px;">Manage Credentials &rarr;</a>
+                                </div>
+                                <div class="{monday_creds_note_cls}" id="dpfMondayStatusNote">{monday_creds_note_text}</div>
+                            </div>
+
+                            <div class="dpf-two-col-grid">
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label class="form-label" for="form_monday_board_id">Board ID (numeric)</label>
+                                    <div style="display: flex; gap: 6px;">
+                                        <input type="text" id="form_monday_board_id" class="form-input" style="font-family: var(--font-mono); font-size: 12.5px;" value="{monday_board_id}" placeholder="1234567890" oninput="dpfMarkDirty()" />
+                                        <button type="button" id="dpfInspectMondayBoardBtn" class="btn btn-secondary" style="white-space: nowrap; font-size: 12px;" onclick="dpfLoadMondayBoardDetails()">Inspect Board</button>
+                                    </div>
+                                    <select id="dpfMondayBoardPicker" class="form-select" style="display: none; margin-top: 6px; font-size: 12.5px;" onchange="dpfSelectMondayBoard(this.value)"></select>
+                                    <p class="form-hint">Found in the Monday.com board URL (<code>/boards/1234567890</code>), or click <strong>Load Boards &amp; Columns</strong>.</p>
+                                </div>
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label class="form-label" for="form_monday_group_id">Group ID (optional)</label>
+                                    <input type="text" id="form_monday_group_id" list="dpfMondayGroupsList" class="form-input" style="font-family: var(--font-mono); font-size: 12.5px;" value="{monday_group_id}" placeholder="topics (blank = top group)" oninput="dpfMarkDirty()" />
+                                    <datalist id="dpfMondayGroupsList"></datalist>
+                                    <p class="form-hint">Leave blank to create items in the board's default top group.</p>
+                                </div>
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label class="form-label" for="form_monday_item_name_template">Item Name Template</label>
+                                    <input type="text" id="form_monday_item_name_template" class="form-input" value="{monday_item_name_template}" placeholder="{{{{name}}}} — {{{{company}}}}" oninput="dpfMarkDirty()" />
+                                    <div id="dpfMondayItemNameMergeTags" class="dpf-merge-bar"></div>
+                                </div>
+                                <div class="form-group" style="margin-bottom: 0;">
+                                    <label class="form-label" for="form_monday_api_version">API Version Header</label>
+                                    <input type="text" id="form_monday_api_version" class="form-input" style="font-family: var(--font-mono); font-size: 12.5px;" value="{monday_api_version}" placeholder="current" oninput="dpfMarkDirty()" />
+                                    <p class="form-hint">Use <code>current</code> (recommended) or a pinned quarterly version such as <code>2026-10</code>.</p>
+                                </div>
+                            </div>
+
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label class="form-label" for="form_monday_update_template">Item Update Note Template (optional)</label>
+                                <textarea id="form_monday_update_template" rows="3" class="form-textarea" placeholder="Leave blank for an automatic structured overview of all fields, attribution, and lead score." oninput="dpfMarkDirty()">{monday_update_template}</textarea>
+                                <div id="dpfMondayUpdateMergeTags" class="dpf-merge-bar"></div>
+                            </div>
+
+                            <div style="border-top: 1px solid var(--rule); padding-top: 16px;">
+                                <div class="dpf-ghl-section-head">
+                                    <h3>Board Column Mappings</h3>
+                                    <button type="button" id="dpfAddMondayColBtn" class="btn btn-secondary" style="min-height: 26px; padding: 3px 9px; font-size: 12px;" onclick="dpfAddMondayMapping()">+ Add Column Mapping</button>
+                                </div>
+                                <p class="form-hint" style="margin: 0 0 10px 0;">Map form fields, UTM/attribution metadata, <code>lead_score</code>, or static values (e.g. Status = <code>New Lead</code>) to Monday.com column IDs. Columns auto-format by type and safely fall back to the Update Note if rejected.</p>
+                                <datalist id="dpfMondayColumnsList"></datalist>
+                                <div id="dpfMondayColumnMappingsList" class="dpf-ghl-rows-list"></div>
+                            </div>
+
+                            <details id="dpfMondayAdvancedJsonDetails" style="border-top: 1px solid var(--rule); padding-top: 12px;">
+                                <summary style="cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--ink-muted);">Advanced Monday.com Column Mappings JSON (2-Way Sync)</summary>
+                                <div style="margin-top: 8px;">
+                                    <label class="form-label" for="form_monday_column_mappings" style="font-size: 12px;">Column Mappings JSON</label>
+                                    <textarea id="form_monday_column_mappings" rows="5" class="form-textarea" style="font-family: var(--font-mono); font-size: 12px;" oninput="dpfOnMondayJsonInput()">{monday_column_mappings_json}</textarea>
+                                </div>
+                                <div style="display: flex; justify-content: flex-end; margin-top: 10px;">
+                                    <button type="button" class="btn btn-secondary" style="min-height: 28px; padding: 3px 10px; font-size: 12px;" onclick="dpfApplyMondayJsonToVisual(false)">Sync JSON to Visual Rows</button>
+                                </div>
+                            </details>
+                        </div>
+                    </div>
+
                     <!-- GoHighLevel CRM Sync Queue -->
                     <div class="day-card" style="margin-bottom: 0;">
                         <div class="day-card-header" style="flex-wrap: wrap;">
-                            <h2 class="day-card-title">GoHighLevel CRM Sync Queue</h2>
+                            <h2 class="day-card-title">GoHighLevel CRM Sync Queue &amp; Monday.com</h2>
                             <div style="display: flex; gap: 6px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 11.5px;">
                                 <span class="badge">Pending: {crm_pending}</span>
                                 <span class="badge badge-scheduled">Processing: {crm_processing}</span>
@@ -1134,6 +1248,35 @@ pub fn render_form_builder(
         ghl_standard_map_json = escape_html(&ghl_standard_map_json),
         ghl_attribution_map_json = escape_html(&ghl_attribution_map_json),
         ghl_tag_rules_json = escape_html(&ghl_tag_rules_json),
+        monday_token_badge = monday_token_badge,
+        monday_creds_note_cls = monday_creds_note_cls,
+        monday_creds_note_text = monday_creds_note_text,
+        monday_enabled_checked = if parsed_settings.monday_enabled {
+            "checked"
+        } else {
+            ""
+        },
+        monday_update_note_checked = if parsed_settings.monday_create_update_note {
+            "checked"
+        } else {
+            ""
+        },
+        monday_create_labels_checked = if parsed_settings.monday_create_labels_if_missing {
+            "checked"
+        } else {
+            ""
+        },
+        monday_dry_run_checked = if parsed_settings.monday_dry_run {
+            "checked"
+        } else {
+            ""
+        },
+        monday_board_id = escape_html(&parsed_settings.monday_board_id),
+        monday_group_id = escape_html(&parsed_settings.monday_group_id),
+        monday_item_name_template = escape_html(&parsed_settings.monday_item_name_template),
+        monday_api_version = escape_html(&parsed_settings.monday_api_version),
+        monday_update_template = escape_html(&parsed_settings.monday_update_template),
+        monday_column_mappings_json = escape_html(&monday_column_mappings_json),
         crm_pending = crm_summary.pending,
         crm_processing = crm_summary.processing,
         crm_succeeded = crm_summary.succeeded,

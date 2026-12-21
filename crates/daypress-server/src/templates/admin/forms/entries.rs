@@ -315,7 +315,10 @@ pub fn render_form_entries_view(
                 .contact_id
                 .as_deref()
                 .filter(|s| !s.is_empty())
-                .map(|c| format!(r#"<div style="font-family:var(--font-mono);">Contact: {}</div>"#, escape_html(c)))
+                .map(|c| {
+                    let lbl = if job.provider == "monday" { "Item" } else { "Contact" };
+                    format!(r#"<div style="font-family:var(--font-mono);">{lbl}: {}</div>"#, escape_html(c))
+                })
                 .unwrap_or_default(),
             err_html = if err_short.is_empty() {
                 String::new()
@@ -326,7 +329,7 @@ pub fn render_form_entries_view(
         ));
     }
     if crm_jobs.is_empty() {
-        crm_queue_rows = r#"<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:20px;">No GoHighLevel CRM sync jobs queued yet.</td></tr>"#.to_string();
+        crm_queue_rows = r#"<tr><td colspan="6" style="text-align:center;color:var(--ink-muted);padding:20px;">No CRM / Monday.com sync jobs queued yet.</td></tr>"#.to_string();
     }
 
     let fid_q = selected_form_id
@@ -451,7 +454,7 @@ pub fn render_form_entries_view(
         <!-- GoHighLevel CRM Sync Queue -->
         <div class="day-card">
             <div class="day-card-header" style="flex-wrap: wrap;">
-                <h2 class="day-card-title">GoHighLevel CRM Sync Queue</h2>
+                <h2 class="day-card-title">GoHighLevel CRM Sync Queue &amp; Monday.com</h2>
                 <div style="display: flex; gap: 6px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 11.5px;">
                     <span class="badge">Pending: {crm_pending}</span>
                     <span class="badge badge-scheduled">Processing: {crm_processing}</span>
@@ -566,7 +569,7 @@ pub fn render_form_entries_view(
             }}
 
             async function retryCrmJob(jobId) {{
-                showToast('Retrying GoHighLevel CRM sync job #' + jobId + '...');
+                showToast('Retrying CRM sync job #' + jobId + '...');
                 const res = await fetch('/wp-json/daypress/v1/integrations/ghl/retry/' + jobId, {{ method: 'POST' }});
                 const data = await res.json().catch(() => ({{}}));
                 if (res.ok && data.success) {{
