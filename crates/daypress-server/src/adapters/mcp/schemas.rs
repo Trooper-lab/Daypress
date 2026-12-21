@@ -60,7 +60,9 @@ pub fn mcp_tools_manifest() -> Value {
                         "slug": { "type": "string" },
                         "status": { "type": "string" },
                         "seo_title": { "type": "string" },
-                        "seo_description": { "type": "string" }
+                        "seo_description": { "type": "string" },
+                        "page_css": { "type": "string", "description": "Optional page-scoped CSS injected in <head> only on this post/page (_daypress_page_css)" },
+                        "page_scripts": { "type": "string", "description": "Optional page-scoped <script> markup injected before </body> only on this post/page (_daypress_page_scripts)" }
                     }
                 }
             },
@@ -102,6 +104,9 @@ pub fn mcp_tools_manifest() -> Value {
                         "post_type": { "type": "string", "default": "page" },
                         "extract_header_footer": { "type": "boolean", "default": true, "description": "Save the design's header and footer as site-wide theme templates (false keeps them in the page)" },
                         "extract_forms": { "type": "boolean", "default": true, "description": "Turn <form> elements into FormStudio forms + Form blocks" },
+                        "preserve_scripts": { "type": "boolean", "default": false, "description": "Extract inline and https:// <script> tags into page-scoped _daypress_page_scripts so scroll choreography and interactions work out of the box" },
+                        "page_css": { "type": "string", "description": "Optional page-scoped CSS injected in <head> only on this page" },
+                        "page_scripts": { "type": "string", "description": "Optional explicit page-scoped <script> markup injected before </body> only on this page" },
                         "set_as_front_page": { "type": "boolean", "default": false }
                     }
                 }

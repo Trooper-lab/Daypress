@@ -84,3 +84,22 @@ fn test_daystudio_kit_container_width_alias() {
     assert!(css.contains("--content-width: 1200px;"));
     assert!(css.contains("--container-max-width: 1200px;"));
 }
+
+#[test]
+fn test_daystudio_kit_emits_self_hosted_fonts_for_builtin_families() {
+    let mut kit = DaystudioKit::default();
+    kit.system_typography[0].font_family = "'Instrument Serif', Georgia, serif".to_string();
+    kit.system_typography[1].font_family = "Instrument Sans, sans-serif".to_string();
+    kit.system_typography[2].font_family = "IBM Plex Mono, monospace".to_string();
+    kit.system_typography[3].font_family = "Newsreader, serif".to_string();
+
+    let css = kit.compile_to_css();
+    assert!(css.contains("/static/fonts/InstrumentSerif-Regular.woff2"));
+    assert!(css.contains("/static/fonts/InstrumentSans-Variable.woff2"));
+    assert!(css.contains("/static/fonts/IBMPlexMono-Regular.woff2"));
+    assert!(css.contains("/static/fonts/Newsreader-Variable.woff2"));
+    assert!(
+        !css.contains("fonts.googleapis.com"),
+        "Built-in self-hosted fonts must not emit Google Fonts @import: {css}"
+    );
+}

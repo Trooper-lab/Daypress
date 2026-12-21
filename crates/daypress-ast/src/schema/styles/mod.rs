@@ -8,6 +8,6 @@ pub mod typography;
 
 pub use background::BackgroundConfig;
 pub use border::BorderConfig;
-pub use properties::StyleProperties;
+pub use properties::{NodeMotion, StyleProperties};
 pub use spacing::Spacing;
 pub use typography::TypographyConfig;

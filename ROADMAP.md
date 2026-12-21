@@ -20,6 +20,8 @@ This document is the canonical milestone tracker for Daypress (`https://daypress
 | **`0.9.0`** | Built-in Newsletters, Outbound Webhooks, Zero-Flicker A/B Testing & WebAssembly Crates | **Shipped** |
 | **`1.0`** | First Stable Release (100/100 Security Audit, Benchmarks, Stable Schema v100 & 100% WP Migration Sign-Off) | **Shipped (`v1.0.6`)** |
 | **`1.1.0`** | DayCanvas (Canvas Studio) Freeform Visual Editor, Interactions, Preset Library, Unified 2-Workflow Ownership & Branded Admin Dialogs | **Shipped (`v1.1.0`)** |
+| **`1.3.x`** | FormStudio Facelift, Hybrid Transactional Email, Enhanced Conversions, GHL & Monday.com CRM Sync, and Time-of-Day Brand System | **Shipped (`v1.3.8`)** |
+| **`1.4.0`** | Declarative AST Motion & Scroll Runtime (`NodeMotion`), Page-Scoped CSS/Scripts (`page_css`/`page_scripts`), `preserve_scripts` MCP Import & Built-in Self-Hosted Font Compilation | **Ready (`v1.4.0`)** |
 
 ---
 
@@ -130,3 +132,13 @@ This document is the canonical milestone tracker for Daypress (`https://daypress
 - [x] Freeform visual artboard `Canvas` AST node with fluid rendering, phone layouts, full-bleed backgrounds, form skins, and scroll/hover interactions (`daypress-ast`)
 - [x] **DayCanvas / Canvas Studio (`/d-admin/canvas`)** with layers, inspector, guides, motion/interactions panel, page settings, preview, and saved preset library (`/wp-json/daypress/v1/canvas/presets`)
 - [x] Unified 2-workflow ownership (`blocks` vs `daystudio` / `canvas`), builder lock & handoff guards, DayStudio submenu (`Flow Builder` + `DayCanvas`), split "Add New Page" workflow picker, and branded in-app confirm/prompt toast dialogs
+
+### `1.3.x` — FormStudio Facelift, Hybrid Email, CRM Sync & Brand Layer (`Shipped — v1.3.8`)
+- [x] Multi-step FormStudio facelift, hybrid 2-tier transactional email (SMTP/SES/Resend + Agency Relay), Google Ads Enhanced Conversions E.164 normalization, Meta deduplication, LeadConnector/GHL `attributionSource`, and native Monday.com FormStudio board sync with AEAD secret vault
+- [x] Time-of-day Daypress Brand layer across `/setup` (6-stage Dawn → Dusk wizard), `/login`, `/login/2fa`, password reset, Dusk system/404 pages, Dawn emails, and self-hosted `Instrument Serif` + `Instrument Sans` + `IBM Plex Mono` WOFF2 fonts
+
+### `1.4.0` — Declarative Motion, Page-Scoped CSS/Scripts & Self-Hosted Font Compilation (`Ready — v1.4.0`)
+- [x] Declarative `NodeMotion` (`enter`: `fade-up`, `fade-in`, `word-rise`, `letter-rise`, `stagger`, `draw-svg`; `scroll_slot`; `scroll_progress`) in `daypress-ast` with a conditional `<2 KB` zero-dependency `#dp-motion-runtime` in `shell.rs` (only emitted on pages that use motion, respecting `prefers-reduced-motion`)
+- [x] First-class per-page `page_css` (`_daypress_page_css`) & `page_scripts` (`_daypress_page_scripts`) across `shell.rs`, `daypress_update_post`, and `daypress_import_html_design` (with opt-in `preserve_scripts: true`)
+- [x] Built-in self-hosted `@font-face` compilation in `DaystudioKit::compile_to_css()` for Daypress's bundled WOFF2 families (`Instrument Serif`, `Instrument Sans`, `IBM Plex Mono`, `Newsreader`, `Schibsted Grotesk`) — eliminating external Google Fonts `@import`s
+- [x] Core scroll-fluidity fix (`html, body { overflow-x: clip }`) so `position: sticky`, `IntersectionObserver`, and scroll-linked choreography run at full refresh rate without scroll-container stall

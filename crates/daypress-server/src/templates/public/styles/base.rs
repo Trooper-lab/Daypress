@@ -128,7 +128,7 @@ pub fn render_base_css(brand_color: &str) -> String {
 			min-height: 100vh;
 			display: flex;
 			flex-direction: column;
-			overflow-x: hidden;
+			overflow-x: clip;
 		}}
 
 		html:not(:has(.dp-design)),

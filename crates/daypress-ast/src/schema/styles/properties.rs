@@ -230,8 +230,32 @@ pub struct StyleProperties {
     /// `data-*` attributes rendered on the element (hooks for `attr(data-label)` and similar).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_attributes: Option<BTreeMap<String, String>>,
+    /// Declarative reveal & scroll-choreography presets compiled to `data-dp-*` attributes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub motion: Option<NodeMotion>,
 
     // Lossless Raw Settings Fallback (R4)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_settings: Option<HashMap<String, serde_json::Value>>,
+}
+
+/// Declarative motion & scroll interaction metadata attached to any `DaypressNode`.
+/// Compiled to safe `data-dp-*` HTML attributes and powered by Daypress's conditional `<2 KB` runtime.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct NodeMotion {
+    /// Entrance reveal preset: `"fade-up"`, `"word-rise"`, `"letter-rise"`, `"stagger"`, `"draw-svg"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enter: Option<String>,
+    /// Entrance delay in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_ms: Option<u32>,
+    /// Entrance duration in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u32>,
+    /// Scroll-driven time/theme slot name (e.g. `"dawn"`, `"morning"`, `"dusk"`, `"night"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll_slot: Option<String>,
+    /// When `true`, enables continuous `--dp-scroll` (`0..1`) scroll-progress tracking on `:root`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scroll_progress: Option<bool>,
 }

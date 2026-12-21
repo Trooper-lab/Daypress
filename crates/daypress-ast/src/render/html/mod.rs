@@ -22,24 +22,52 @@ pub(crate) struct RenderArgs<'a> {
     pub(crate) is_synthetic_root: bool,
 }
 
-/// Renders `styles.data_attributes`. Only well-formed `data-*` names get through, so a layout can
-/// never add other attributes (such as event handlers) this way.
+/// Renders `styles.data_attributes` and declarative `styles.motion` (`data-dp-*`) hooks.
+/// Only well-formed `data-*` names get through, so a layout can never add event handlers this way.
 fn data_attributes_html(node: &DaypressNode) -> String {
-    let Some(attrs) = node.styles.data_attributes.as_ref() else {
-        return String::new();
-    };
-    attrs
-        .iter()
-        .filter(|(name, _)| {
-            name.strip_prefix("data-").is_some_and(|rest| {
+    let mut out = String::new();
+    if let Some(attrs) = node.styles.data_attributes.as_ref() {
+        for (name, value) in attrs {
+            let valid = name.strip_prefix("data-").is_some_and(|rest| {
                 !rest.is_empty()
                     && rest.chars().all(|c| {
                         c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_' | '.')
                     })
-            })
-        })
-        .map(|(name, value)| format!(" {}=\"{}\"", name, escape_attr(value)))
-        .collect()
+            });
+            if valid {
+                out.push_str(&format!(" {}=\"{}\"", name, escape_attr(value)));
+            }
+        }
+    }
+    if let Some(motion) = node.styles.motion.as_ref() {
+        if let Some(enter) = motion.enter.as_deref().map(str::trim) {
+            if matches!(
+                enter,
+                "fade-up" | "fade-in" | "word-rise" | "letter-rise" | "stagger" | "draw-svg"
+            ) {
+                out.push_str(&format!(" data-dp-enter=\"{}\"", escape_attr(enter)));
+            }
+        }
+        if let Some(delay) = motion.delay_ms {
+            out.push_str(&format!(" data-dp-delay=\"{}\"", delay));
+        }
+        if let Some(dur) = motion.duration_ms {
+            out.push_str(&format!(" data-dp-duration=\"{}\"", dur));
+        }
+        if let Some(slot) = motion.scroll_slot.as_deref().map(str::trim) {
+            if !slot.is_empty()
+                && slot
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+            {
+                out.push_str(&format!(" data-dp-scroll-slot=\"{}\"", escape_attr(slot)));
+            }
+        }
+        if motion.scroll_progress == Some(true) {
+            out.push_str(" data-dp-scroll-progress=\"1\"");
+        }
+    }
+    out
 }
 
 /// Recursively compiles a DaypressNode and its descendants into semantic HTML5.

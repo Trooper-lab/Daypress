@@ -30,6 +30,11 @@ pub struct HtmlDesignImportOptions {
     /// When `true`, each `<form>` becomes a `Form` node (with a negative placeholder `form_id`)
     /// and an [`ImportedForm`] in `forms`, for the caller to save as FormStudio forms.
     pub extract_forms: bool,
+    /// When `true`, `<script>` blocks from the imported HTML are extracted into
+    /// [`HtmlDesignImportResult::extracted_scripts`] so callers can persist them as page-scoped
+    /// scripts (`_daypress_page_scripts`) instead of discarding them.
+    #[serde(default)]
+    pub preserve_scripts: bool,
 }
 
 impl Default for HtmlDesignImportOptions {
@@ -37,6 +42,7 @@ impl Default for HtmlDesignImportOptions {
         Self {
             extract_header_footer: true,
             extract_forms: true,
+            preserve_scripts: false,
         }
     }
 }
@@ -58,6 +64,9 @@ pub struct HtmlDesignImportResult {
     pub forms: Vec<ImportedForm>,
     pub title: Option<String>,
     pub description: Option<String>,
+    /// Extracted `<script>` blocks when `HtmlDesignImportOptions::preserve_scripts` is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extracted_scripts: Option<String>,
     pub node_count: usize,
     pub token_count: usize,
 }
@@ -238,6 +247,12 @@ fn transpile_on_current_stack(
         global_styles,
     };
 
+    let extracted_scripts = if options.preserve_scripts {
+        extract_document_scripts(&doc)
+    } else {
+        None
+    };
+
     HtmlDesignImportResult {
         layout,
         kit,
@@ -248,6 +263,7 @@ fn transpile_on_current_stack(
         forms: ctx.forms,
         title,
         description,
+        extracted_scripts,
         node_count: ctx.node_count,
         token_count,
     }
@@ -410,6 +426,41 @@ fn split_site_chrome(
     parts
 }
 
+/// Collects `<script>` elements in document order when `preserve_scripts` is enabled.
+/// Allows inline scripts and `https://` or root-relative `/...` external scripts; skips `javascript:` / data URIs.
+fn extract_document_scripts(doc: &DomElement) -> Option<String> {
+    fn walk(el: &DomElement, out: &mut Vec<String>) {
+        if el.tag == "script" {
+            if let Some(src) = el.attr("src").map(str::trim) {
+                if src.starts_with("https://") || src.starts_with('/') {
+                    let mut tag = String::new();
+                    el.write_html(&mut tag);
+                    out.push(tag);
+                }
+                return;
+            }
+            if !el.text_content().trim().is_empty() {
+                let mut tag = String::new();
+                el.write_html(&mut tag);
+                out.push(tag);
+            }
+            return;
+        }
+        for child in &el.children {
+            if let DomNode::Element(c) = child {
+                walk(c, out);
+            }
+        }
+    }
+    let mut scripts = Vec::new();
+    walk(doc, &mut scripts);
+    if scripts.is_empty() {
+        None
+    } else {
+        Some(scripts.join("\n"))
+    }
+}
+
 /// Convenience helper that transpiles an HTML fragment or document directly into a [`DaypressLayout`]
 /// without stripping `<header>` / `<footer>` elements or turning forms into FormStudio forms.
 pub fn transpile_html_to_layout(html: &str) -> DaypressLayout {
@@ -418,6 +469,7 @@ pub fn transpile_html_to_layout(html: &str) -> DaypressLayout {
         &HtmlDesignImportOptions {
             extract_header_footer: false,
             extract_forms: false,
+            preserve_scripts: false,
         },
     )
     .layout
@@ -742,6 +794,7 @@ body { background: var(--color-paper); color: var(--color-ink-2); }
             &HtmlDesignImportOptions {
                 extract_header_footer: false,
                 extract_forms: false,
+                preserve_scripts: false,
             },
         );
         assert!(kept.header_layout.is_none() && kept.footer_layout.is_none());

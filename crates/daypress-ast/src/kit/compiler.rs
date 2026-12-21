@@ -1,6 +1,31 @@
 use super::models::{ButtonStyle, DaystudioKit, GlobalColor, GlobalTypography};
 use super::php::parse_php_serialized_to_json;
 
+fn builtin_self_hosted_font_css(fam: &str) -> Option<&'static str> {
+    match fam.trim().to_ascii_lowercase().as_str() {
+        "instrument serif" => Some(
+            "@font-face { font-family: 'Instrument Serif'; src: url('/static/fonts/InstrumentSerif-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }\n\
+             @font-face { font-family: 'Instrument Serif'; src: url('/static/fonts/InstrumentSerif-Italic.woff2') format('woff2'); font-weight: 400; font-style: italic; font-display: swap; }\n",
+        ),
+        "instrument sans" => Some(
+            "@font-face { font-family: 'Instrument Sans'; src: url('/static/fonts/InstrumentSans-Variable.woff2') format('woff2'); font-weight: 400 700; font-style: normal; font-display: swap; }\n\
+             @font-face { font-family: 'Instrument Sans'; src: url('/static/fonts/InstrumentSans-Italic-Variable.woff2') format('woff2'); font-weight: 400 700; font-style: italic; font-display: swap; }\n",
+        ),
+        "ibm plex mono" => Some(
+            "@font-face { font-family: 'IBM Plex Mono'; src: url('/static/fonts/IBMPlexMono-Regular.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: swap; }\n\
+             @font-face { font-family: 'IBM Plex Mono'; src: url('/static/fonts/IBMPlexMono-Medium.woff2') format('woff2'); font-weight: 500; font-style: normal; font-display: swap; }\n",
+        ),
+        "newsreader" => Some(
+            "@font-face { font-family: 'Newsreader'; src: url('/static/fonts/Newsreader-Variable.woff2') format('woff2'); font-weight: 200 800; font-style: normal; font-display: swap; }\n\
+             @font-face { font-family: 'Newsreader'; src: url('/static/fonts/Newsreader-Italic-Variable.woff2') format('woff2'); font-weight: 200 800; font-style: italic; font-display: swap; }\n",
+        ),
+        "schibsted grotesk" => Some(
+            "@font-face { font-family: 'Schibsted Grotesk'; src: url('/static/fonts/SchibstedGrotesk-Variable.woff2') format('woff2'); font-weight: 400 900; font-style: normal; font-display: swap; }\n",
+        ),
+        _ => None,
+    }
+}
+
 fn is_generic_font(fam: &str) -> bool {
     let lower = fam.to_lowercase();
     matches!(
@@ -78,6 +103,7 @@ impl DaystudioKit {
         css.push_str(custom_imports);
         let design_owns_fonts = custom_css.contains(IMPORTED_DESIGN_MARKER);
         let mut google_fonts = std::collections::BTreeSet::new();
+        let mut self_hosted_fonts = std::collections::BTreeSet::new();
         for t in self
             .system_typography
             .iter()
@@ -85,7 +111,12 @@ impl DaystudioKit {
         {
             if let Some(first_fam) = t.font_family.split(',').next() {
                 let clean = first_fam.trim().trim_matches('\'').trim_matches('"').trim();
-                if !clean.is_empty() && !is_generic_font(clean) && !design_owns_fonts {
+                if clean.is_empty() || is_generic_font(clean) {
+                    continue;
+                }
+                if builtin_self_hosted_font_css(clean).is_some() {
+                    self_hosted_fonts.insert(clean.to_ascii_lowercase());
+                } else if !design_owns_fonts {
                     google_fonts.insert(clean.to_string());
                 }
             }
@@ -96,6 +127,14 @@ impl DaystudioKit {
                 "@import url('https://fonts.googleapis.com/css2?family={}:wght@300;400;500;600;700;800;900&display=swap');\n",
                 fam_encoded
             ));
+        }
+        // Emit self-hosted @font-face rules for Daypress's bundled WOFF2 fonts (zero 3rd-party requests).
+        for fam in &self_hosted_fonts {
+            if let Some(face_css) = builtin_self_hosted_font_css(fam) {
+                if !custom_css.contains(face_css.trim()) {
+                    css.push_str(face_css);
+                }
+            }
         }
 
         // 2. CSS Custom Properties (:root)

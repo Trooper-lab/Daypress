@@ -136,6 +136,8 @@ See [ROADMAP.md](ROADMAP.md) for the detailed sub-feature checklists.
 | **`0.9.0`** | Built-in Newsletters, Outbound Webhooks, Zero-Flicker A/B Testing & WebAssembly Crates | **Shipped** |
 | **`1.0`** | First Stable Release (Automated Security & Readiness Audit, Reproducible Benchmarks, Stable Schema v100 / Wasm ABI v1 & 70%+ WP Migration Sign-off) | **Shipped (`v1.0.6`)** |
 | **`1.1.0`** | DayCanvas (Canvas Studio) Freeform Visual Editor, Interactions, Preset Library, Unified 2-Workflow Ownership & Branded Admin Dialogs | **Shipped (`v1.1.0`)** |
+| **`1.3.x`** | FormStudio Facelift, Hybrid Email, Enhanced Conversions, GHL & Monday.com CRM Sync, and Time-of-Day Brand System | **Shipped (`v1.3.8`)** |
+| **`1.4.0`** | Declarative AST Motion & Scroll Runtime, Per-Page CSS/Scripts, `preserve_scripts` MCP Import & Built-in Self-Hosted Font Compilation | **Ready (`v1.4.0`)** |
 
 ---
 

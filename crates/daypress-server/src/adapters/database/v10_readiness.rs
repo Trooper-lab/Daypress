@@ -564,6 +564,7 @@ impl Database {
             &daypress_ast::HtmlDesignImportOptions {
                 extract_header_footer: false,
                 extract_forms: false,
+                preserve_scripts: false,
             },
         );
         let mut ast_samples = Vec::with_capacity(iterations);

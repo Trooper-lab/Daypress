@@ -113,4 +113,39 @@ mod tests {
         assert!(!layout_css_only.contains("daypress-kit-css"));
         assert!(layout_css_only.contains("id=\"daypress-layout-css\""));
     }
+
+    #[test]
+    fn declarative_motion_compiles_to_safe_data_dp_attributes() {
+        use crate::schema::NodeMotion;
+        let layout = DaypressLayout {
+            version: 1,
+            global_styles: None,
+            root: DaypressNode {
+                id: "root".to_string(),
+                kind: NodeKind::Root,
+                styles: StyleProperties::default(),
+                children: vec![DaypressNode {
+                    id: "hero_sec".to_string(),
+                    kind: NodeKind::Section,
+                    styles: StyleProperties {
+                        motion: Some(NodeMotion {
+                            enter: Some("word-rise".to_string()),
+                            delay_ms: Some(120),
+                            duration_ms: Some(900),
+                            scroll_slot: Some("dawn".to_string()),
+                            scroll_progress: Some(true),
+                        }),
+                        ..Default::default()
+                    },
+                    children: vec![],
+                }],
+            },
+        };
+        let html = render_layout_fragment_to_html(&layout, false, false);
+        assert!(html.contains("data-dp-enter=\"word-rise\""));
+        assert!(html.contains("data-dp-delay=\"120\""));
+        assert!(html.contains("data-dp-duration=\"900\""));
+        assert!(html.contains("data-dp-scroll-slot=\"dawn\""));
+        assert!(html.contains("data-dp-scroll-progress=\"1\""));
+    }
 }

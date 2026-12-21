@@ -340,8 +340,29 @@ fn dispatch_tool_call(
                 .get("id")
                 .and_then(Value::as_i64)
                 .ok_or_else(|| DomainError::Validation("'id' is required".into()))?;
-            let req: UpdatePostRequest = serde_json::from_value(args)
+            let page_css = args
+                .get("page_css")
+                .and_then(Value::as_str)
+                .map(String::from);
+            let page_scripts = args
+                .get("page_scripts")
+                .and_then(Value::as_str)
+                .map(String::from);
+            let mut req: UpdatePostRequest = serde_json::from_value(args)
                 .map_err(|e| DomainError::Validation(format!("Invalid update_post args: {e}")))?;
+            if page_css.is_some() || page_scripts.is_some() {
+                let mut meta_obj = match req.meta.take() {
+                    Some(Value::Object(m)) => m,
+                    _ => serde_json::Map::new(),
+                };
+                if let Some(css) = page_css {
+                    meta_obj.insert("_daypress_page_css".to_string(), Value::String(css));
+                }
+                if let Some(scripts) = page_scripts {
+                    meta_obj.insert("_daypress_page_scripts".to_string(), Value::String(scripts));
+                }
+                req.meta = Some(Value::Object(meta_obj));
+            }
             let updated = service.edit_content(id, req)?;
             Ok(serde_json::to_value(updated).unwrap_or(Value::Null))
         }

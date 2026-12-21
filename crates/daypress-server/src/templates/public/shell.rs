@@ -1498,6 +1498,107 @@ fn render_base_layout_inner(
         String::new()
     };
 
+    let page_css_block = current_post
+        .and_then(|p| p.meta.get("_daypress_page_css"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|css| {
+            format!(
+                "\n\t<style id=\"dp-page-css\">\n{}\n\t</style>",
+                crate::templates::utils::escape_style_tag_contents(css)
+            )
+        })
+        .unwrap_or_default();
+
+    let page_scripts_block = current_post
+        .and_then(|p| p.meta.get("_daypress_page_scripts"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|raw| format!("\n\t{}\n", raw))
+        .unwrap_or_default();
+
+    let motion_runtime_block = if content.contains("data-dp-enter=")
+        || content.contains("data-dp-scroll-progress=")
+        || content.contains("data-dp-scroll-slot=")
+    {
+        r#"
+	<style id="dp-motion-css">
+	.dp-m-w{display:inline-block;overflow:hidden;vertical-align:top;padding-bottom:.22em;margin-bottom:-.22em}
+	.dp-m-wi{display:inline-block;transform:translateY(115%);opacity:0;transition:transform var(--dp-mdur,850ms) cubic-bezier(.16,1,.3,1) var(--dp-mdel,0ms),opacity var(--dp-mdur,850ms) ease var(--dp-mdel,0ms)}
+	.dp-m-in .dp-m-wi{transform:none;opacity:1}
+	[data-dp-enter="fade-up"]{opacity:0;transform:translateY(28px);transition:transform var(--dp-mdur,750ms) cubic-bezier(.16,1,.3,1) var(--dp-mdel,0ms),opacity var(--dp-mdur,750ms) ease var(--dp-mdel,0ms)}
+	[data-dp-enter="fade-in"]{opacity:0;transition:opacity var(--dp-mdur,750ms) ease var(--dp-mdel,0ms)}
+	[data-dp-enter="fade-up"].dp-m-in,[data-dp-enter="fade-in"].dp-m-in{opacity:1;transform:none}
+	[data-dp-enter="stagger"]>*{opacity:0;transform:translateY(24px);transition:transform var(--dp-mdur,700ms) cubic-bezier(.16,1,.3,1) var(--dp-mdel,0ms),opacity var(--dp-mdur,700ms) ease var(--dp-mdel,0ms)}
+	[data-dp-enter="stagger"].dp-m-in>*{opacity:1;transform:none}
+	@media(prefers-reduced-motion:reduce){[data-dp-enter],[data-dp-enter]>*,[data-dp-enter] .dp-m-wi{opacity:1!important;transform:none!important;transition:none!important}}
+	</style>
+	<script id="dp-motion-runtime">
+	(function(){
+		var reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion:reduce)').matches;
+		var slots=Array.prototype.slice.call(document.querySelectorAll('[data-dp-scroll-slot]'));
+		if(slots.length){
+			var cur=null;
+			function syncSlot(){
+				var mid=window.innerHeight*0.55,pick=slots[0];
+				for(var i=0;i<slots.length;i++){if(slots[i].getBoundingClientRect().top<mid)pick=slots[i];}
+				var s=pick.getAttribute('data-dp-scroll-slot');
+				if(s&&s!==cur){cur=s;document.body.setAttribute('data-dp-slot',s);}
+			}
+			window.addEventListener('scroll',syncSlot,{passive:true});window.addEventListener('resize',syncSlot);syncSlot();
+		}
+		if(document.querySelector('[data-dp-scroll-progress="1"]')){
+			var shown=null,running=false;
+			function target(){var max=Math.max(1,document.documentElement.scrollHeight-window.innerHeight);return Math.min(1,Math.max(0,window.scrollY/max));}
+			function tick(){var t=target();shown=(shown===null||reduce)?t:shown+(t-shown)*0.08;document.documentElement.style.setProperty('--dp-scroll',shown.toFixed(4));if(Math.abs(t-shown)>0.0005)requestAnimationFrame(tick);else running=false;}
+			function kick(){if(!running){running=true;requestAnimationFrame(tick);}}
+			window.addEventListener('scroll',kick,{passive:true});window.addEventListener('resize',kick);kick();
+		}
+		var els=Array.prototype.slice.call(document.querySelectorAll('[data-dp-enter]'));
+		if(!els.length)return;
+		if(reduce||!('IntersectionObserver' in window)){els.forEach(function(e){e.classList.add('dp-m-in');});return;}
+		function split(el,byChar){
+			var w=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),ns=[],n;while((n=w.nextNode()))ns.push(n);
+			var idx=0;
+			ns.forEach(function(t){
+				var parts=byChar?t.textContent.split(''):t.textContent.split(/(\s+)/),f=document.createDocumentFragment();
+				parts.forEach(function(p){
+					if(!p)return;
+					if(/^\s+$/.test(p)){f.appendChild(document.createTextNode(p));return;}
+					var o=document.createElement('span');o.className='dp-m-w';
+					var i=document.createElement('span');i.className='dp-m-wi';i.textContent=p;
+					i.style.setProperty('--dp-mdel',(idx*(byChar?30:55))+'ms');idx++;
+					o.appendChild(i);f.appendChild(o);
+				});
+				t.parentNode.replaceChild(f,t);
+			});
+		}
+		els.forEach(function(el){
+			var kind=el.getAttribute('data-dp-enter');
+			var d=el.getAttribute('data-dp-delay');if(d)el.style.setProperty('--dp-mdel',d+'ms');
+			var dur=el.getAttribute('data-dp-duration');if(dur)el.style.setProperty('--dp-mdur',dur+'ms');
+			if(kind==='word-rise')split(el,false);
+			else if(kind==='letter-rise')split(el,true);
+			else if(kind==='stagger'){Array.prototype.slice.call(el.children).forEach(function(c,i){c.style.setProperty('--dp-mdel',(i*70)+'ms');});}
+			else if(kind==='draw-svg'){el.querySelectorAll('path,circle,rect,line,polyline,polygon').forEach(function(s){var l=s.getTotalLength?s.getTotalLength():60;s.style.strokeDasharray=l;s.style.strokeDashoffset=l;s.style.transition='stroke-dashoffset var(--dp-mdur,1000ms) cubic-bezier(.45,0,.2,1)';});}
+		});
+		var io=new IntersectionObserver(function(entries){
+			entries.forEach(function(e){
+				if(!e.isIntersecting)return;
+				e.target.classList.add('dp-m-in');
+				if(e.target.getAttribute('data-dp-enter')==='draw-svg'){e.target.querySelectorAll('path,circle,rect,line,polyline,polygon').forEach(function(s){s.style.strokeDashoffset='0';});}
+				io.unobserve(e.target);
+			});
+		},{threshold:0.12});
+		els.forEach(function(el){io.observe(el);});
+	})();
+	</script>"#
+    } else {
+        ""
+    };
+
     let favicon_href = {
         let safe = daypress_ast::sanitize_media_url(settings.site_favicon_url.trim());
         if !safe.is_empty() {
@@ -1861,7 +1962,7 @@ fn render_base_layout_inner(
 
 	<style>
 		{public_theme_css}
-	</style>{daystudio_kit_css_block}{custom_css_block}{theme_header_css}{theme_footer_css}{theme_popups_css}{theme_head_assets}
+	</style>{daystudio_kit_css_block}{custom_css_block}{page_css_block}{theme_header_css}{theme_footer_css}{theme_popups_css}{theme_head_assets}
 </head>
 <body class="{full_body_class}">
 	{tracking_body_noscript}
@@ -1889,7 +1990,7 @@ fn render_base_layout_inner(
 		</div>
 	</div>
 	{cookie_consent_html}
-	{cmdk_search_html}
+	{cmdk_search_html}{motion_runtime_block}{page_scripts_block}
 </body>
 </html>
 "##,
@@ -1909,6 +2010,9 @@ fn render_base_layout_inner(
         public_theme_css = super::styles::render_public_theme_css(&escape_html(brand_color)),
         daystudio_kit_css_block = daystudio_kit_css_block,
         custom_css_block = custom_css_block,
+        page_css_block = page_css_block,
+        page_scripts_block = page_scripts_block,
+        motion_runtime_block = motion_runtime_block,
         theme_header_css = theme_header_css,
         theme_footer_css = theme_footer_css,
         theme_popups_css = theme_popups_css,
@@ -2094,5 +2198,43 @@ mod tests {
         assert!(html_page.contains(
             r#"<meta property="og:image" content="https://example.nl/uploads/team.webp" />"#
         ));
+        assert!(
+            !html_page.contains("dp-motion-runtime"),
+            "Ordinary pages without motion hooks must not load motion runtime"
+        );
+    }
+
+    #[test]
+    fn page_scoped_css_scripts_and_conditional_motion_runtime_render_cleanly() {
+        let settings = DaypressSettingsResponse {
+            title: "Daypress".to_string(),
+            url: "https://daypress.dev".to_string(),
+            blog_public: true,
+            ..Default::default()
+        };
+        let post = DaypressPostResponse {
+            id: 7,
+            slug: "launch".to_string(),
+            post_type: "page".to_string(),
+            status: "publish".to_string(),
+            link: "https://daypress.dev/launch/".to_string(),
+            meta: serde_json::json!({
+                "_daypress_page_css": ".hero { color: var(--ink); }",
+                "_daypress_page_scripts": "<script>window.__dpReady = true;</script>"
+            }),
+            ..Default::default()
+        };
+        let html = render_base_layout(
+            "Launch",
+            &settings,
+            r#"<section data-dp-scroll-slot="dawn" data-dp-scroll-progress="1"><h1 data-dp-enter="word-rise">Hello</h1></section>"#,
+            None,
+            Some(&post),
+            None,
+        );
+        assert!(html.contains(r#"<style id="dp-page-css">"#));
+        assert!(html.contains(".hero { color: var(--ink); }"));
+        assert!(html.contains("<script>window.__dpReady = true;</script>"));
+        assert!(html.contains(r#"<script id="dp-motion-runtime">"#));
     }
 }

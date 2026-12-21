@@ -7,7 +7,9 @@
 
 use crate::application::CmsService;
 use crate::domain::errors::DomainError;
-use crate::domain::models::{CreateFormRequest, CreatePostRequest, FormFieldSchema, FormSettings};
+use crate::domain::models::{
+    CreateFormRequest, CreatePostRequest, FormFieldSchema, FormSettings, UpdatePostRequest,
+};
 use crate::ports::input::{ContentUseCase, SettingsUseCase};
 use daypress_ast::{DaypressLayout, ImportedForm};
 use serde_json::{json, Value};
@@ -24,6 +26,7 @@ pub(super) fn import_html_design(service: &CmsService, args: &Value) -> Result<V
     let flag = |key: &str, default: bool| args.get(key).and_then(Value::as_bool).unwrap_or(default);
     let extract_header_footer = flag("extract_header_footer", true);
     let extract_forms = flag("extract_forms", true);
+    let preserve_scripts = flag("preserve_scripts", false);
     let set_as_front_page = flag("set_as_front_page", false);
     let post_type = args
         .get("post_type")
@@ -35,6 +38,7 @@ pub(super) fn import_html_design(service: &CmsService, args: &Value) -> Result<V
         &daypress_ast::HtmlDesignImportOptions {
             extract_header_footer,
             extract_forms,
+            preserve_scripts,
         },
     );
 
@@ -144,10 +148,38 @@ pub(super) fn import_html_design(service: &CmsService, args: &Value) -> Result<V
         None => None,
     };
 
-    // 4. The page.
+    // 4. The page (plus optional page-scoped CSS and scripts stored in postmeta).
     let layout_json = serde_json::to_string(&imported.layout)
         .map_err(|e| DomainError::Internal(format!("Failed to serialize transpiled AST: {e}")))?;
     service.update_layout_ast(target_post_id, &layout_json)?;
+
+    let explicit_page_css = args.get("page_css").and_then(Value::as_str);
+    let explicit_page_scripts = args.get("page_scripts").and_then(Value::as_str);
+    let effective_page_scripts = explicit_page_scripts.or(imported.extracted_scripts.as_deref());
+    let mut meta_patch = serde_json::Map::new();
+    if let Some(css) = explicit_page_css {
+        meta_patch.insert(
+            "_daypress_page_css".to_string(),
+            Value::String(css.to_string()),
+        );
+    }
+    if let Some(scripts) = effective_page_scripts {
+        meta_patch.insert(
+            "_daypress_page_scripts".to_string(),
+            Value::String(scripts.to_string()),
+        );
+    }
+    let page_css_saved = meta_patch.contains_key("_daypress_page_css");
+    let page_scripts_saved = meta_patch.contains_key("_daypress_page_scripts");
+    if !meta_patch.is_empty() {
+        let _ = service.edit_content(
+            target_post_id,
+            UpdatePostRequest {
+                meta: Some(Value::Object(meta_patch)),
+                ..Default::default()
+            },
+        )?;
+    }
 
     if set_as_front_page {
         service.update_site_option("show_on_front", "page")?;
@@ -158,6 +190,8 @@ pub(super) fn import_html_design(service: &CmsService, args: &Value) -> Result<V
         "status": "imported",
         "post_id": target_post_id,
         "title": resolved_title,
+        "page_css_saved": page_css_saved,
+        "page_scripts_saved": page_scripts_saved,
         "slug": resolved_slug,
         "site_name": site_name,
         "node_count": imported.node_count,
