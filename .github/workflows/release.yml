@@ -23,7 +23,7 @@ env:
 
 jobs:
   build:
-    name: Build (${{ matrix.target }})
+    name: Build (${{ matrix.artifact_name || matrix.target }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -34,11 +34,12 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+          # Build both Apple Silicon (native) and Intel macOS (cross-compiled) on one runner
+          # to halve GitHub macOS arm64 queue contention during releases.
           - os: macos-latest
             target: aarch64-apple-darwin
-          # Cross-compiled on the Apple Silicon runner.
-          - os: macos-latest
-            target: x86_64-apple-darwin
+            extra_target: x86_64-apple-darwin
+            artifact_name: apple-darwin
     steps:
       - name: Check the tag name
         shell: bash
@@ -57,15 +58,20 @@ jobs:
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
-          targets: ${{ matrix.target }}
+          targets: ${{ matrix.extra_target && format('{0},{1}', matrix.target, matrix.extra_target) || matrix.target }}
 
       - name: Build
         env:
           DAYPRESS_RELEASE_SIGNING_PUBKEY: ${{ secrets.DAYPRESS_RELEASE_SIGNING_PUBKEY }}
         run: cargo build --release --locked -p daypress-server --bin daypress --target ${{ matrix.target }}
 
+      - name: Build (extra target)
+        if: matrix.extra_target != ''
+        env:
+          DAYPRESS_RELEASE_SIGNING_PUBKEY: ${{ secrets.DAYPRESS_RELEASE_SIGNING_PUBKEY }}
+        run: cargo build --release --locked -p daypress-server --bin daypress --target ${{ matrix.extra_target }}
+
       - name: Smoke test
-        if: matrix.target != 'x86_64-apple-darwin'
         shell: bash
         run: target/${{ matrix.target }}/release/daypress --help
 
@@ -73,12 +79,14 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          name="daypress-${TAG}-${{ matrix.target }}"
-          mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/daypress" "dist/$name/"
-          cp README.md LICENSE LICENSE-COMMERCIAL.md NOTICE "dist/$name/"
-          cp packaging/systemd/daypress.service "dist/$name/"
-          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          for t in ${{ matrix.target }} ${{ matrix.extra_target }}; do
+            name="daypress-${TAG}-${t}"
+            mkdir -p "dist/$name"
+            cp "target/${t}/release/daypress" "dist/$name/"
+            cp README.md LICENSE LICENSE-COMMERCIAL.md NOTICE "dist/$name/"
+            cp packaging/systemd/daypress.service "dist/$name/"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          done
 
       - name: Package Linux .deb and .rpm (systemd unit included)
         if: matrix.target == 'x86_64-unknown-linux-gnu'
@@ -161,7 +169,7 @@ jobs:
       - name: Upload archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: daypress-${{ matrix.target }}
+          name: daypress-${{ matrix.artifact_name || matrix.target }}
           path: |
             dist/*.tar.gz
             dist/*.zip
