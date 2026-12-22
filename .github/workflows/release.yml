@@ -34,11 +34,11 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-          # Build both Apple Silicon (native) and Intel macOS (cross-compiled) on one runner
-          # to halve GitHub macOS arm64 queue contention during releases.
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            extra_target: x86_64-apple-darwin
+          # Build both Intel (native) and Apple Silicon (cross-compiled) macOS binaries
+          # on one macos-15-intel runner to avoid GitHub's congested macOS arm64 pool.
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            extra_target: aarch64-apple-darwin
             artifact_name: apple-darwin
     steps:
       - name: Check the tag name
