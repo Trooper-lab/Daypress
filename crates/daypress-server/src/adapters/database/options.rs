@@ -917,4 +917,127 @@ impl crate::ports::output::OptionRepository for Database {
             DomainError::Internal("Monday.com MCP worker thread panicked".to_string())
         })?
     }
+
+    fn update_privacy_settings_json(
+        &self,
+        payload: &serde_json::Value,
+    ) -> DomainResult<serde_json::Value> {
+        let patch: PrivacySettingsUpdate =
+            serde_json::from_value(payload.clone()).map_err(|e| {
+                DomainError::Validation(format!("Invalid privacy_settings payload: {e}"))
+            })?;
+
+        if let Some(page_id) = patch.wp_page_for_privacy_policy {
+            if page_id < 0 {
+                return Err(DomainError::Validation(
+                    "'wp_page_for_privacy_policy' must be 0 or a positive page ID.".to_string(),
+                ));
+            }
+        }
+        if let Some(ref pos) = patch.cookie_banner_position {
+            let p = pos.trim();
+            if !p.is_empty() && !matches!(p, "bottom-bar" | "floating-right" | "floating-left") {
+                return Err(DomainError::Validation(format!(
+                    "Invalid 'cookie_banner_position': '{p}'. Use 'bottom-bar', 'floating-right', or 'floating-left'."
+                )));
+            }
+        }
+        if let Some(ref cm) = patch.consent_mode {
+            let m = cm.trim();
+            if !m.is_empty()
+                && !matches!(
+                    m,
+                    "strict_opt_in"
+                        | "consent_mode_default_denied"
+                        | "consent_mode_default_granted"
+                )
+            {
+                return Err(DomainError::Validation(format!(
+                    "Invalid 'consent_mode': '{m}'. Use 'strict_opt_in', 'consent_mode_default_denied', or 'consent_mode_default_granted'."
+                )));
+            }
+        }
+        if let Some(ref wc) = patch.global_floating_widget_consent {
+            let c = wc.trim();
+            if !c.is_empty() && !matches!(c, "necessary" | "analytics" | "marketing") {
+                return Err(DomainError::Validation(format!(
+                    "Invalid 'global_floating_widget_consent': '{c}'. Use 'necessary', 'analytics', or 'marketing'."
+                )));
+            }
+        }
+        if let Some(ref url) = patch.adflow_tracker_url {
+            let trimmed = url.trim();
+            if !trimmed.is_empty()
+                && !trimmed.starts_with("https://")
+                && !trimmed.starts_with("http://")
+            {
+                return Err(DomainError::Validation(
+                    "'adflow_tracker_url' must be empty or start with https:// or http://."
+                        .to_string(),
+                ));
+            }
+        }
+
+        let mut current = self
+            .get_privacy_settings()
+            .map_err(|e| DomainError::Internal(format!("Could not read privacy settings: {e}")))?;
+        patch.apply_to(&mut current);
+
+        // Normalize tracking IDs, labels, and numeric bounds
+        current.gtm_id = current.gtm_id.trim().to_string();
+        current.ga4_id = current.ga4_id.trim().to_string();
+        current.google_ads_id = current.google_ads_id.trim().to_string();
+        current.meta_pixel_id = current.meta_pixel_id.trim().to_string();
+        current.hotjar_id = current.hotjar_id.trim().to_string();
+        current.adflow_tracker_url = current.adflow_tracker_url.trim().to_string();
+        current.tel_conversion_label = current.tel_conversion_label.trim().to_string();
+        current.mailto_conversion_label = current.mailto_conversion_label.trim().to_string();
+        current.whatsapp_conversion_label = current.whatsapp_conversion_label.trim().to_string();
+        current.consent_wait_for_update_ms = current.consent_wait_for_update_ms.min(10_000);
+
+        self.update_privacy_settings(&current).map_err(|e| {
+            DomainError::Internal(format!("Could not persist privacy settings: {e}"))
+        })?;
+        let saved = self.get_privacy_settings().unwrap_or(current);
+        Ok(serde_json::json!({
+            "success": true,
+            "privacy_settings": saved,
+        }))
+    }
+
+    fn get_ghl_status_json(&self, payload: &serde_json::Value) -> DomainResult<serde_json::Value> {
+        crate::integrations::ghl::handle_ghl_status_mcp(self, payload)
+            .map_err(|e| DomainError::Validation(e.to_string()))
+    }
+
+    fn update_ghl_settings_json(
+        &self,
+        payload: &serde_json::Value,
+    ) -> DomainResult<serde_json::Value> {
+        let db = self.clone();
+        let args = payload.clone();
+        let handle = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| DomainError::Internal(format!("Tokio runtime init failed: {e}")))?;
+            rt.block_on(crate::integrations::ghl::handle_ghl_update_settings_mcp(
+                &db, &args,
+            ))
+            .map_err(|e| DomainError::Validation(e.to_string()))
+        });
+        handle.join().map_err(|_| {
+            DomainError::Internal("GoHighLevel MCP worker thread panicked".to_string())
+        })?
+    }
+
+    fn set_site_secret(&self, key: &str, plaintext: &str) -> DomainResult<()> {
+        self.set_secret(key, plaintext)
+            .map_err(|e| DomainError::Validation(e.to_string()))
+    }
+
+    fn delete_site_secret(&self, key: &str) -> DomainResult<bool> {
+        self.delete_secret(key)
+            .map_err(|e| DomainError::Validation(e.to_string()))
+    }
 }

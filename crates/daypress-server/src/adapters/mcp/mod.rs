@@ -270,8 +270,156 @@ fn redact_form_settings_json(raw: &str) -> String {
                 Value::String("[REDACTED]".to_string()),
             );
         }
+        for key in [
+            "ghl_location_id",
+            "ghl_api_token",
+            "ghl_api_key",
+            "ghl_webhook_signing_secret",
+        ] {
+            obj.remove(key);
+        }
     }
     serde_json::to_string(&val).unwrap_or_else(|_| raw.to_string())
+}
+
+#[derive(Default)]
+struct ExtractedFormGhlSecrets {
+    location_id: Option<String>,
+    api_token: Option<String>,
+    webhook_signing_secret: Option<String>,
+    clear_keys: Vec<&'static str>,
+}
+
+impl ExtractedFormGhlSecrets {
+    fn is_empty(&self) -> bool {
+        self.location_id.is_none()
+            && self.api_token.is_none()
+            && self.webhook_signing_secret.is_none()
+            && self.clear_keys.is_empty()
+    }
+}
+
+/// Extracts write-only GHL credentials from top-level args or `settings` (stripping them from
+/// a sanitized copy of `settings` so plaintext secrets are NEVER serialized into `settings_json`).
+fn extract_form_ghl_secrets(
+    args: &Value,
+) -> Result<(Option<Value>, ExtractedFormGhlSecrets), DomainError> {
+    let mut extracted = ExtractedFormGhlSecrets::default();
+    let settings_obj = args.get("settings").and_then(Value::as_object);
+
+    let read_str = |key: &str| -> Option<String> {
+        args.get(key)
+            .and_then(Value::as_str)
+            .or_else(|| {
+                settings_obj
+                    .and_then(|o| o.get(key))
+                    .and_then(Value::as_str)
+            })
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "[REDACTED]")
+            .map(str::to_string)
+    };
+
+    let validate = |name: &str, v: String, max_len: usize| -> Result<String, DomainError> {
+        if v.chars().any(|c| c.is_control()) || v.len() > max_len {
+            return Err(DomainError::Validation(format!(
+                "Invalid '{name}' value format."
+            )));
+        }
+        Ok(v)
+    };
+
+    if let Some(loc) = read_str("ghl_location_id") {
+        extracted.location_id = Some(validate("ghl_location_id", loc, 512)?);
+    }
+    let tok = read_str("ghl_api_token");
+    let key_alias = read_str("ghl_api_key");
+    match (tok, key_alias) {
+        (Some(t), Some(k)) if t != k => {
+            return Err(DomainError::Validation(
+                "Provide either 'ghl_api_token' or 'ghl_api_key', not two different values."
+                    .to_string(),
+            ));
+        }
+        (Some(t), _) => {
+            extracted.api_token = Some(validate("ghl_api_token", t, 4096)?);
+        }
+        (None, Some(k)) => {
+            extracted.api_token = Some(validate("ghl_api_key", k, 4096)?);
+        }
+        (None, None) => {}
+    }
+    if let Some(wh) = read_str("ghl_webhook_signing_secret") {
+        extracted.webhook_signing_secret = Some(validate("ghl_webhook_signing_secret", wh, 4096)?);
+    }
+
+    if let Some(arr) = args.get("clear_ghl_secrets").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(raw) = item.as_str() {
+                let Some(canonical) = crate::integrations::ghl::canonicalize_ghl_secret_key(raw)
+                else {
+                    return Err(DomainError::Validation(format!(
+                        "Unknown GHL secret key in clear_ghl_secrets: '{raw}'."
+                    )));
+                };
+                if !extracted.clear_keys.contains(&canonical) {
+                    extracted.clear_keys.push(canonical);
+                }
+            }
+        }
+    }
+
+    let sanitized_settings = args.get("settings").filter(|v| !v.is_null()).map(|s| {
+        let mut cloned = s.clone();
+        if let Some(obj) = cloned.as_object_mut() {
+            for k in [
+                "ghl_location_id",
+                "ghl_api_token",
+                "ghl_api_key",
+                "ghl_webhook_signing_secret",
+                "clear_ghl_secrets",
+            ] {
+                obj.remove(k);
+            }
+        }
+        cloned
+    });
+
+    Ok((sanitized_settings, extracted))
+}
+
+fn persist_form_scoped_ghl_secrets(
+    service: &CmsService,
+    form_id: i64,
+    secrets: &ExtractedFormGhlSecrets,
+) -> Result<Option<Value>, DomainError> {
+    if secrets.is_empty() {
+        return Ok(None);
+    }
+    for &key in &secrets.clear_keys {
+        service
+            .options_repo()
+            .delete_site_secret(&format!("{key}:form:{form_id}"))?;
+    }
+    if let Some(ref loc) = secrets.location_id {
+        service
+            .options_repo()
+            .set_site_secret(&format!("ghl_location_id:form:{form_id}"), loc)?;
+    }
+    if let Some(ref tok) = secrets.api_token {
+        service
+            .options_repo()
+            .set_site_secret(&format!("ghl_api_token:form:{form_id}"), tok)?;
+    }
+    if let Some(ref wh) = secrets.webhook_signing_secret {
+        service
+            .options_repo()
+            .set_site_secret(&format!("ghl_webhook_signing_secret:form:{form_id}"), wh)?;
+    }
+    let status = service
+        .options_repo()
+        .get_ghl_status_json(&json!({ "form_id": form_id, "queue_limit": 0 }))?;
+    Ok(status.get("secrets").cloned())
 }
 
 fn validate_optional_attach_target(
@@ -534,6 +682,9 @@ fn dispatch_tool_call(
             service.update_site_option(name, value)?;
             Ok(json!({ "success": true, "option_name": name, "option_value": value }))
         }
+        "daypress_update_privacy_settings" => {
+            service.options_repo().update_privacy_settings_json(&args)
+        }
         "daypress_register_font" => {
             use crate::api::daypress_v1::integrations_v1::{
                 validate_and_sanitize_custom_font, CUSTOM_FONTS_OPTION_KEY,
@@ -751,15 +902,17 @@ fn dispatch_tool_call(
                 preset_fields
             };
             let attach_post_id = validate_optional_attach_target(service, &args)?;
-            let mut settings = if let Some(s) = args.get("settings").filter(|v| !v.is_null()) {
+            let (sanitized_settings, ghl_secrets) = extract_form_ghl_secrets(&args)?;
+            let mut settings = if let Some(ref s) = sanitized_settings {
                 crate::api::daypress_v1::forms::merge_form_settings_json(&preset_settings, s)
                     .map_err(DomainError::Validation)?
             } else {
                 preset_settings
             };
             settings.captcha_secret_key.clear();
-            // Never allow MCP to redirect Monday.com API traffic to an arbitrary host.
+            // Never allow MCP to redirect Monday.com or GoHighLevel API traffic to an arbitrary host.
             settings.monday_api_url_override = None;
+            settings.ghl_base_url_override = None;
             let req = crate::domain::models::CreateFormRequest {
                 id: args.get("id").and_then(Value::as_i64),
                 title,
@@ -767,6 +920,7 @@ fn dispatch_tool_call(
                 settings,
             };
             let id = service.options_repo().save_form_record(&req)?;
+            let ghl_secrets_status = persist_form_scoped_ghl_secrets(service, id, &ghl_secrets)?;
             let attached_to = if let Some(post_id) = attach_post_id {
                 let pos = args
                     .get("attach_position")
@@ -791,6 +945,7 @@ fn dispatch_tool_call(
                 "shortcode": format!("[daypress_form id=\"{id}\"]"),
                 "admin_edit_url": format!("/d-admin/forms/edit?id={id}"),
                 "attached_to": attached_to,
+                "ghl_secrets": ghl_secrets_status,
                 "form": created
             }))
         }
@@ -822,15 +977,18 @@ fn dispatch_tool_call(
             let prev_settings: crate::domain::models::FormSettings =
                 serde_json::from_str(&existing.settings_json).unwrap_or_default();
             let prev_monday_api_url = prev_settings.monday_api_url_override.clone();
-            let mut settings = if let Some(s) = args.get("settings").filter(|v| !v.is_null()) {
+            let prev_ghl_base_url = prev_settings.ghl_base_url_override.clone();
+            let (sanitized_settings, ghl_secrets) = extract_form_ghl_secrets(&args)?;
+            let mut settings = if let Some(ref s) = sanitized_settings {
                 crate::api::daypress_v1::forms::merge_form_settings_json(&prev_settings, s)
                     .map_err(DomainError::Validation)?
             } else {
                 prev_settings
             };
             settings.captcha_secret_key.clear();
-            // Preserve existing operator override; never allow MCP to redirect Monday.com API traffic.
+            // Preserve existing operator overrides; never allow MCP to redirect Monday.com or GHL API traffic.
             settings.monday_api_url_override = prev_monday_api_url;
+            settings.ghl_base_url_override = prev_ghl_base_url;
             let saved_id = service.options_repo().save_form_record(
                 &crate::domain::models::CreateFormRequest {
                     id: Some(id),
@@ -839,6 +997,8 @@ fn dispatch_tool_call(
                     settings,
                 },
             )?;
+            let ghl_secrets_status =
+                persist_form_scoped_ghl_secrets(service, saved_id, &ghl_secrets)?;
             let attached_to = if let Some(post_id) = attach_post_id {
                 let pos = args
                     .get("attach_position")
@@ -863,6 +1023,7 @@ fn dispatch_tool_call(
                 "shortcode": format!("[daypress_form id=\"{saved_id}\"]"),
                 "admin_edit_url": format!("/d-admin/forms/edit?id={saved_id}"),
                 "attached_to": attached_to,
+                "ghl_secrets": ghl_secrets_status,
                 "form": updated
             }))
         }
@@ -1161,6 +1322,8 @@ fn dispatch_tool_call(
         "daypress_manage_monday_integration" => {
             service.options_repo().manage_monday_integration_json(&args)
         }
+        "daypress_get_ghl_status" => service.options_repo().get_ghl_status_json(&args),
+        "daypress_update_ghl_settings" => service.options_repo().update_ghl_settings_json(&args),
         unknown => Err(DomainError::NotFound(format!(
             "Unknown MCP tool: {unknown}"
         ))),
@@ -1223,6 +1386,44 @@ pub async fn handle_http_mcp(
             .cloned()
             .unwrap_or_else(|| json!({}));
         let resp = match crate::integrations::monday::handle_monday_mcp_action(&db, &args).await {
+            Ok(outcome) => {
+                let text = serde_json::to_string_pretty(&outcome).unwrap_or_default();
+                let is_err = outcome.get("success").and_then(Value::as_bool) == Some(false);
+                JsonRpcResponse {
+                    jsonrpc: "2.0".into(),
+                    id,
+                    result: Some(json!({
+                        "content": [{ "type": "text", "text": text }],
+                        "isError": is_err,
+                    })),
+                    error: None,
+                }
+            }
+            Err(e) => JsonRpcResponse {
+                jsonrpc: "2.0".into(),
+                id,
+                result: Some(json!({
+                    "content": [{ "type": "text", "text": e.to_string() }],
+                    "isError": true,
+                })),
+                error: None,
+            },
+        };
+        return Json(resp);
+    }
+
+    // Handle async GoHighLevel update/test tool directly on the Tokio runtime without spawning a helper thread.
+    if req.method == "tools/call"
+        && req.params.get("name").and_then(Value::as_str) == Some("daypress_update_ghl_settings")
+    {
+        let id = req.id.unwrap_or(Value::Null);
+        let args = req
+            .params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        let resp = match crate::integrations::ghl::handle_ghl_update_settings_mcp(&db, &args).await
+        {
             Ok(outcome) => {
                 let text = serde_json::to_string_pretty(&outcome).unwrap_or_default();
                 let is_err = outcome.get("success").and_then(Value::as_bool) == Some(false);
@@ -1635,12 +1836,15 @@ mod tests {
             assert!(resp.result.unwrap()[key].is_array());
         }
 
-        // 3. Verify all 54 tools in manifest are valid and wired in dispatch_tool_call
+        // 3. Verify all 57 tools in manifest are valid and wired in dispatch_tool_call
         let manifest = mcp_tools_manifest();
         let tools = manifest["tools"].as_array().expect("tools array");
-        assert_eq!(tools.len(), 54, "Expected exactly 54 MCP tools in manifest");
+        assert_eq!(tools.len(), 57, "Expected exactly 57 MCP tools in manifest");
         assert!(tools.iter().any(|t| t["name"] == "daypress_attach_form"));
         assert!(tools.iter().any(|t| t["name"] == "daypress_delete_form"));
+        assert!(tools
+            .iter()
+            .any(|t| t["name"] == "daypress_update_privacy_settings"));
         assert!(tools
             .iter()
             .any(|t| t["name"] == "daypress_get_email_status"));
@@ -1653,6 +1857,10 @@ mod tests {
         assert!(tools
             .iter()
             .any(|t| t["name"] == "daypress_manage_monday_integration"));
+        assert!(tools.iter().any(|t| t["name"] == "daypress_get_ghl_status"));
+        assert!(tools
+            .iter()
+            .any(|t| t["name"] == "daypress_update_ghl_settings"));
 
         for tool in tools {
             let name = tool["name"].as_str().expect("tool name");
@@ -2011,5 +2219,230 @@ mod tests {
             .unwrap()
             .unwrap_or_default();
         assert!(kit_css.contains("#a8401b"));
+    }
+
+    #[test]
+    fn test_mcp_update_privacy_settings_partial_patch_and_validation() {
+        let db = Database::new_in_memory().expect("in-memory db");
+        let service = CmsService::from_adapter(db.clone());
+
+        let (err, text) = call_tool(
+            &service,
+            "daypress_update_privacy_settings",
+            json!({
+                "google_ads_id": " AW-123456789 ",
+                "meta_pixel_id": "9876543210",
+                "gtm_id": "GTM-ABCD123",
+                "ga4_id": "G-XYZ987654",
+                "google_ads_enhanced_conversions": true,
+                "adflow_tracker_enabled": true,
+                "cookie_banner_enabled": true,
+                "cookie_banner_position": "floating-right",
+                "cookie_banner_title": "Cookies & Privacy",
+                "consent_mode": "consent_mode_default_denied",
+                "track_tel_clicks": true,
+                "tel_conversion_label": "AbCdEf123",
+                "track_mailto_clicks": true,
+                "mailto_conversion_label": "MailLabel9",
+                "track_whatsapp_clicks": true,
+                "whatsapp_conversion_label": "WaLabel7"
+            }),
+        );
+        assert!(!err, "{text}");
+        let res: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(res["success"], true);
+        assert_eq!(res["privacy_settings"]["google_ads_id"], "AW-123456789");
+        assert_eq!(res["privacy_settings"]["meta_pixel_id"], "9876543210");
+        assert_eq!(res["privacy_settings"]["gtm_id"], "GTM-ABCD123");
+        assert_eq!(res["privacy_settings"]["ga4_id"], "G-XYZ987654");
+        assert_eq!(
+            res["privacy_settings"]["google_ads_enhanced_conversions"],
+            true
+        );
+        assert_eq!(res["privacy_settings"]["adflow_tracker_enabled"], true);
+        assert_eq!(res["privacy_settings"]["cookie_banner_enabled"], true);
+        assert_eq!(
+            res["privacy_settings"]["cookie_banner_position"],
+            "floating-right"
+        );
+        assert_eq!(
+            res["privacy_settings"]["consent_mode"],
+            "consent_mode_default_denied"
+        );
+        assert_eq!(res["privacy_settings"]["tel_conversion_label"], "AbCdEf123");
+        assert_eq!(
+            res["privacy_settings"]["mailto_conversion_label"],
+            "MailLabel9"
+        );
+        assert_eq!(
+            res["privacy_settings"]["whatsapp_conversion_label"],
+            "WaLabel7"
+        );
+
+        // Partial second patch preserves untouched fields and reflects in daypress_get_settings
+        let (err2, text2) = call_tool(
+            &service,
+            "daypress_update_privacy_settings",
+            json!({
+                "cookie_accept_all_label": "Alles accepteren"
+            }),
+        );
+        assert!(!err2, "{text2}");
+        let (_, settings_text) = call_tool(&service, "daypress_get_settings", json!({}));
+        let settings_val: Value = serde_json::from_str(&settings_text).unwrap();
+        assert_eq!(
+            settings_val["privacy_settings"]["google_ads_id"],
+            "AW-123456789"
+        );
+        assert_eq!(
+            settings_val["privacy_settings"]["cookie_accept_all_label"],
+            "Alles accepteren"
+        );
+
+        // Invalid consent_mode is rejected cleanly
+        let (bad_err, _) = call_tool(
+            &service,
+            "daypress_update_privacy_settings",
+            json!({ "consent_mode": "totally_invalid_mode" }),
+        );
+        assert!(bad_err);
+    }
+
+    #[test]
+    fn test_mcp_ghl_settings_and_form_credentials_are_write_only_aead_encrypted() {
+        let db = Database::new_in_memory().expect("in-memory db");
+        let service = CmsService::from_adapter(db.clone());
+
+        let secret_loc = "loc_ClientSecretLocation9988";
+        let secret_tok = "pit-super-secret-ghl-token-7766";
+        let secret_wh = "whsec_ghl_signing_secret_5544";
+
+        // 1. Sitewide write via daypress_update_ghl_settings (using ghl_api_key alias)
+        let (err, text) = call_tool(
+            &service,
+            "daypress_update_ghl_settings",
+            json!({
+                "ghl_location_id": secret_loc,
+                "ghl_api_key": secret_tok,
+                "ghl_webhook_signing_secret": secret_wh
+            }),
+        );
+        assert!(!err, "{text}");
+        assert!(!text.contains(secret_loc), "location_id plaintext leaked");
+        assert!(!text.contains(secret_tok), "api_token plaintext leaked");
+        assert!(!text.contains(secret_wh), "webhook secret plaintext leaked");
+        assert!(!text.contains("dpsec:v1:"), "ciphertext envelope leaked");
+
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["ready"], true);
+        assert_eq!(parsed["secrets"]["ghl_location_id"]["configured"], true);
+        assert_eq!(parsed["secrets"]["ghl_api_token"]["configured"], true);
+        assert_eq!(
+            parsed["secrets"]["ghl_webhook_signing_secret"]["configured"],
+            true
+        );
+
+        // Verify stored encrypted in AEAD vault and decrypts accurately on server
+        assert_eq!(
+            db.get_secret("ghl_location_id").unwrap().as_deref(),
+            Some(secret_loc)
+        );
+        assert_eq!(
+            db.get_secret("ghl_api_token").unwrap().as_deref(),
+            Some(secret_tok)
+        );
+        assert_eq!(
+            db.get_secret("ghl_webhook_signing_secret")
+                .unwrap()
+                .as_deref(),
+            Some(secret_wh)
+        );
+
+        // 2. Read-only status check never leaks plaintext
+        let (st_err, st_text) = call_tool(&service, "daypress_get_ghl_status", json!({}));
+        assert!(!st_err, "{st_text}");
+        assert!(!st_text.contains(secret_loc));
+        assert!(!st_text.contains(secret_tok));
+        let st_val: Value = serde_json::from_str(&st_text).unwrap();
+        assert_eq!(st_val["ready"], true);
+
+        // 3. Per-form override via daypress_create_form and daypress_update_form
+        let form_loc = "loc_PerFormOverride4321";
+        let form_tok = "pit-per-form-token-8765";
+        let (cf_err, cf_text) = call_tool(
+            &service,
+            "daypress_create_form",
+            json!({
+                "title": "Lead Funnel",
+                "preset": "contact",
+                "settings": {
+                    "ghl_enabled": true,
+                    "ghl_base_url_override": "https://evil.example.com"
+                },
+                "ghl_location_id": form_loc,
+                "ghl_api_key": form_tok
+            }),
+        );
+        assert!(!cf_err, "{cf_text}");
+        assert!(!cf_text.contains(form_loc), "form location_id leaked");
+        assert!(!cf_text.contains(form_tok), "form api_token leaked");
+        let cf_val: Value = serde_json::from_str(&cf_text).unwrap();
+        let form_id = cf_val["id"].as_i64().unwrap();
+
+        // Confirm ghl_base_url_override was stripped and secrets are NOT inside settings_json
+        let form_rec = db.get_form(form_id).unwrap().unwrap();
+        assert!(!form_rec.settings_json.contains(form_loc));
+        assert!(!form_rec.settings_json.contains(form_tok));
+        assert!(!form_rec.settings_json.contains("evil.example.com"));
+
+        // Confirm per-form secret overrides work via get_secret_or_form_override
+        assert_eq!(
+            db.get_secret_or_form_override("ghl_location_id", form_id)
+                .unwrap()
+                .as_deref(),
+            Some(form_loc)
+        );
+        assert_eq!(
+            db.get_secret_or_form_override("ghl_api_token", form_id)
+                .unwrap()
+                .as_deref(),
+            Some(form_tok)
+        );
+
+        // Clear per-form override via daypress_update_form -> falls back to sitewide
+        let (uf_err, uf_text) = call_tool(
+            &service,
+            "daypress_update_form",
+            json!({
+                "id": form_id,
+                "clear_ghl_secrets": ["ghl_location_id", "ghl_api_key"]
+            }),
+        );
+        assert!(!uf_err, "{uf_text}");
+        assert_eq!(
+            db.get_secret_or_form_override("ghl_location_id", form_id)
+                .unwrap()
+                .as_deref(),
+            Some(secret_loc)
+        );
+        assert_eq!(
+            db.get_secret_or_form_override("ghl_api_token", form_id)
+                .unwrap()
+                .as_deref(),
+            Some(secret_tok)
+        );
+
+        // Clear sitewide token via daypress_update_ghl_settings
+        let (clr_err, clr_text) = call_tool(
+            &service,
+            "daypress_update_ghl_settings",
+            json!({
+                "clear_secrets": ["ghl_api_key"]
+            }),
+        );
+        assert!(!clr_err, "{clr_text}");
+        let clr_val: Value = serde_json::from_str(&clr_text).unwrap();
+        assert_eq!(clr_val["ready"], false);
+        assert_eq!(db.get_secret("ghl_api_token").unwrap(), None);
     }
 }

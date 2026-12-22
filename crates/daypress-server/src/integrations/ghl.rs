@@ -1721,6 +1721,375 @@ pub async fn execute_queued_ghl_job(db: &Database, job: &CrmSyncJob, opts: GhlCl
     }
 }
 
+/// Canonical CRM provider identifier for GoHighLevel jobs.
+pub const GHL_PROVIDER_NAME: &str = "ghl";
+
+/// Canonical AEAD secret keys managed for GoHighLevel (sitewide or per-form `:form:{id}`).
+pub const GHL_SECRET_KEYS: &[&str] = &[
+    "ghl_location_id",
+    "ghl_api_token",
+    "ghl_webhook_signing_secret",
+];
+
+fn ghl_secret_key_for_scope(base_key: &str, form_id: Option<i64>) -> String {
+    match form_id {
+        Some(fid) if fid > 0 => format!("{base_key}:form:{fid}"),
+        _ => base_key.to_string(),
+    }
+}
+
+/// Normalizes a user-supplied GHL secret name (accepts `ghl_api_key` as alias for `ghl_api_token`).
+pub fn canonicalize_ghl_secret_key(raw: &str) -> Option<&'static str> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "ghl_location_id" | "location_id" => Some("ghl_location_id"),
+        "ghl_api_token" | "ghl_api_key" | "api_token" | "api_key" => Some("ghl_api_token"),
+        "ghl_webhook_signing_secret" | "webhook_signing_secret" => {
+            Some("ghl_webhook_signing_secret")
+        }
+        _ => None,
+    }
+}
+
+/// Returns strictly masked metadata for GoHighLevel credentials (never plaintext or ciphertext).
+pub fn read_ghl_masked_status(db: &Database, form_id: Option<i64>) -> Result<Value, AppError> {
+    let all_meta = db.list_secret_metadata()?;
+    let mut secrets_obj = Map::new();
+
+    for &base_key in GHL_SECRET_KEYS {
+        let global_meta = all_meta.iter().find(|m| m.key == base_key);
+        let form_key = form_id
+            .filter(|&id| id > 0)
+            .map(|id| format!("{base_key}:form:{id}"));
+        let form_meta = form_key
+            .as_deref()
+            .and_then(|fk| all_meta.iter().find(|m| m.key == fk));
+
+        let (configured, masked_preview, effective_scope, updated_at) = match form_meta {
+            Some(fm) if fm.configured => (
+                true,
+                fm.masked_preview.clone(),
+                format!("form:{}", form_id.unwrap_or(0)),
+                fm.updated_at.clone(),
+            ),
+            _ => match global_meta {
+                Some(gm) if gm.configured => (
+                    true,
+                    gm.masked_preview.clone(),
+                    "sitewide".to_string(),
+                    gm.updated_at.clone(),
+                ),
+                _ => (false, String::new(), "unconfigured".to_string(), None),
+            },
+        };
+
+        let mut entry = serde_json::json!({
+            "configured": configured,
+            "masked_preview": masked_preview,
+            "effective_scope": effective_scope,
+            "updated_at": updated_at,
+        });
+        if form_id.is_some_and(|id| id > 0) {
+            if let Some(obj) = entry.as_object_mut() {
+                obj.insert(
+                    "has_form_override".to_string(),
+                    Value::Bool(form_meta.is_some_and(|m| m.configured)),
+                );
+                obj.insert(
+                    "sitewide_configured".to_string(),
+                    Value::Bool(global_meta.is_some_and(|m| m.configured)),
+                );
+            }
+        }
+        secrets_obj.insert(base_key.to_string(), entry);
+    }
+
+    Ok(Value::Object(secrets_obj))
+}
+
+/// Read-only MCP handler for `daypress_get_ghl_status`.
+/// Returns masked GHL credential status, GHL-enabled forms, and CRM sync queue summary/jobs.
+pub fn handle_ghl_status_mcp(db: &Database, args: &Value) -> Result<Value, AppError> {
+    let form_id = args
+        .get("form_id")
+        .and_then(Value::as_i64)
+        .filter(|&i| i > 0);
+    let queue_limit = args
+        .get("queue_limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(20)
+        .min(100) as usize;
+    let entry_id = args.get("entry_id").and_then(Value::as_i64);
+    let status_filter = args.get("status").and_then(Value::as_str);
+
+    let secrets = read_ghl_masked_status(db, form_id)?;
+    let summary = db.get_crm_sync_queue_summary()?;
+    let jobs: Vec<_> = if queue_limit > 0 {
+        db.list_crm_sync_jobs(entry_id, status_filter, queue_limit)?
+            .into_iter()
+            .filter(|j| j.provider != crate::integrations::monday::MONDAY_PROVIDER_NAME)
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let enabled_forms: Vec<Value> = db
+        .list_forms()?
+        .into_iter()
+        .filter_map(|(f, entries)| {
+            let s: FormSettings = serde_json::from_str(&f.settings_json).ok()?;
+            if !s.ghl_enabled {
+                return None;
+            }
+            Some(serde_json::json!({
+                "id": f.id,
+                "title": f.title,
+                "entries": entries,
+                "ghl_dry_run": s.ghl_dry_run,
+                "ghl_static_tags": s.ghl_static_tags,
+                "ghl_tag_rules_count": s.ghl_tag_rules.len(),
+                "has_note_template": !s.ghl_note_template.trim().is_empty(),
+            }))
+        })
+        .collect();
+
+    let scope = match form_id {
+        Some(fid) => format!("form:{fid}"),
+        None => "sitewide".to_string(),
+    };
+
+    let ready = secrets
+        .get("ghl_location_id")
+        .and_then(|v| v.get("configured"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && secrets
+            .get("ghl_api_token")
+            .and_then(|v| v.get("configured"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+    Ok(serde_json::json!({
+        "provider": GHL_PROVIDER_NAME,
+        "scope": scope,
+        "ready": ready,
+        "secrets": secrets,
+        "enabled_forms": enabled_forms,
+        "queue_summary": summary,
+        "recent_jobs": jobs,
+    }))
+}
+
+fn validate_secret_input(name: &str, raw: &str, max_len: usize) -> Result<String, AppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "[REDACTED]" {
+        return Ok(String::new());
+    }
+    if trimmed.chars().any(|c| c.is_control()) || trimmed.len() > max_len {
+        return Err(AppError::BadRequest(format!(
+            "Invalid '{name}' value format."
+        )));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Write-only AEAD-encrypted MCP handler for `daypress_update_ghl_settings`.
+///
+/// Security guarantees:
+/// - Stores `ghl_location_id`, `ghl_api_token` (or alias `ghl_api_key`), and
+///   `ghl_webhook_signing_secret` encrypted at rest in `daypress_site_secrets` via
+///   ChaCha20-Poly1305 AEAD. NEVER echoes plaintext credentials or ciphertext back.
+/// - Optional `test_connection: true` runs an SSRF-safe LeadConnector v2 check locked to
+///   the official API base URL (never accepting MCP URL overrides).
+pub async fn handle_ghl_update_settings_mcp(
+    db: &Database,
+    args: &Value,
+) -> Result<Value, AppError> {
+    let form_id = args
+        .get("form_id")
+        .and_then(Value::as_i64)
+        .filter(|&i| i > 0);
+    if let Some(fid) = form_id {
+        if db.get_form(fid)?.is_none() {
+            return Err(AppError::NotFound(format!("Form #{fid} not found")));
+        }
+    }
+
+    let mut updated_keys: Vec<String> = Vec::new();
+    let mut cleared_keys: Vec<String> = Vec::new();
+
+    if let Some(clear_arr) = args.get("clear_secrets").and_then(Value::as_array) {
+        for item in clear_arr {
+            if let Some(raw_key) = item.as_str() {
+                let Some(canonical) = canonicalize_ghl_secret_key(raw_key) else {
+                    return Err(AppError::BadRequest(format!(
+                        "Unknown GHL secret key in clear_secrets: '{raw_key}'. Use ghl_location_id, ghl_api_token (or ghl_api_key), or ghl_webhook_signing_secret."
+                    )));
+                };
+                let scoped = ghl_secret_key_for_scope(canonical, form_id);
+                if db.delete_secret(&scoped)? {
+                    cleared_keys.push(scoped);
+                }
+            }
+        }
+    }
+
+    // Resolve ghl_api_token with ghl_api_key alias support
+    let raw_token = args.get("ghl_api_token").and_then(Value::as_str);
+    let raw_key_alias = args.get("ghl_api_key").and_then(Value::as_str);
+    let effective_token = match (raw_token, raw_key_alias) {
+        (Some(t), Some(k)) => {
+            let t_clean = validate_secret_input("ghl_api_token", t, 4096)?;
+            let k_clean = validate_secret_input("ghl_api_key", k, 4096)?;
+            if !t_clean.is_empty() && !k_clean.is_empty() && t_clean != k_clean {
+                return Err(AppError::BadRequest(
+                    "Provide either 'ghl_api_token' or 'ghl_api_key', not two different values."
+                        .to_string(),
+                ));
+            }
+            if !t_clean.is_empty() {
+                Some(t_clean)
+            } else if !k_clean.is_empty() {
+                Some(k_clean)
+            } else {
+                None
+            }
+        }
+        (Some(t), None) => {
+            let c = validate_secret_input("ghl_api_token", t, 4096)?;
+            (!c.is_empty()).then_some(c)
+        }
+        (None, Some(k)) => {
+            let c = validate_secret_input("ghl_api_key", k, 4096)?;
+            (!c.is_empty()).then_some(c)
+        }
+        (None, None) => None,
+    };
+
+    if let Some(raw_loc) = args.get("ghl_location_id").and_then(Value::as_str) {
+        let clean = validate_secret_input("ghl_location_id", raw_loc, 512)?;
+        if !clean.is_empty() {
+            let scoped = ghl_secret_key_for_scope("ghl_location_id", form_id);
+            db.set_secret(&scoped, &clean)?;
+            updated_keys.push(scoped);
+        }
+    }
+
+    if let Some(clean_tok) = effective_token {
+        let scoped = ghl_secret_key_for_scope("ghl_api_token", form_id);
+        db.set_secret(&scoped, &clean_tok)?;
+        updated_keys.push(scoped);
+    }
+
+    if let Some(raw_wh) = args
+        .get("ghl_webhook_signing_secret")
+        .and_then(Value::as_str)
+    {
+        let clean = validate_secret_input("ghl_webhook_signing_secret", raw_wh, 4096)?;
+        if !clean.is_empty() {
+            let scoped = ghl_secret_key_for_scope("ghl_webhook_signing_secret", form_id);
+            db.set_secret(&scoped, &clean)?;
+            updated_keys.push(scoped);
+        }
+    }
+
+    let test_connection = args
+        .get("test_connection")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+
+    let connection_test = if test_connection {
+        let fid = form_id.unwrap_or(0);
+        let location_id = db
+            .get_secret_or_form_override("ghl_location_id", fid)?
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let api_token = db
+            .get_secret_or_form_override("ghl_api_token", fid)?
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        match (location_id, api_token) {
+            (Some(loc), Some(tok)) => {
+                // Strictly locked to official LeadConnector v2 URL (or operator env); never MCP override.
+                let safe_settings = FormSettings::default();
+                let base_url = resolve_ghl_base_url(&safe_settings, GhlClientOptions::default())?;
+                let client = build_ghl_http_client(GhlClientOptions::default())?;
+                let url = format!("{base_url}/locations/{loc}");
+                let masked_loc = crate::crypto::secrets::mask_secret_value(&loc);
+                match client
+                    .get(&url)
+                    .header("Authorization", format!("Bearer {tok}"))
+                    .header("Version", DEFAULT_GHL_API_VERSION)
+                    .header("Accept", "application/json")
+                    .send()
+                    .await
+                {
+                    Ok(resp) => {
+                        let status = resp.status().as_u16();
+                        let body = resp.text().await.unwrap_or_default();
+                        let connected = (200..300).contains(&status);
+                        let snippet: String = body.chars().take(300).collect();
+                        Some(serde_json::json!({
+                            "connected": connected,
+                            "http_status": status,
+                            "location_id_masked": masked_loc,
+                            "message": if connected {
+                                "GoHighLevel LeadConnector v2 connection verified.".to_string()
+                            } else {
+                                format!("GHL API returned HTTP {status}: {snippet}")
+                            }
+                        }))
+                    }
+                    Err(e) => {
+                        let msg: String = e.to_string().chars().take(300).collect();
+                        Some(serde_json::json!({
+                            "connected": false,
+                            "http_status": Value::Null,
+                            "location_id_masked": masked_loc,
+                            "message": format!("GHL network request failed: {msg}")
+                        }))
+                    }
+                }
+            }
+            _ => Some(serde_json::json!({
+                "connected": false,
+                "http_status": Value::Null,
+                "message": "Both ghl_location_id and ghl_api_token must be configured before testing connectivity."
+            })),
+        }
+    } else {
+        None
+    };
+
+    let secrets = read_ghl_masked_status(db, form_id)?;
+    let ready = secrets
+        .get("ghl_location_id")
+        .and_then(|v| v.get("configured"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        && secrets
+            .get("ghl_api_token")
+            .and_then(|v| v.get("configured"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+    let scope = match form_id {
+        Some(fid) => format!("form:{fid}"),
+        None => "sitewide".to_string(),
+    };
+
+    Ok(serde_json::json!({
+        "success": true,
+        "provider": GHL_PROVIDER_NAME,
+        "scope": scope,
+        "ready": ready,
+        "updated_keys": updated_keys,
+        "cleared_keys": cleared_keys,
+        "secrets": secrets,
+        "connection_test": connection_test,
+        "message": "GoHighLevel credentials encrypted and stored in AEAD secret vault (write-only)."
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -154,6 +154,54 @@ pub fn mcp_tools_manifest() -> Value {
                 }
             },
             {
+                "name": "daypress_update_privacy_settings",
+                "description": "Partially update this site's Privacy, Cookie Banner, Google Consent Mode v2, Ad Tracking (Google Ads, Meta Pixel, GTM, GA4, Hotjar, AdFlow), and click conversion labels in one call. Omitted fields preserve existing persisted settings.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "wp_page_for_privacy_policy": { "type": "integer", "description": "Page ID for Privacy Policy (0 to unset)" },
+                        "cookie_banner_enabled": { "type": "boolean" },
+                        "cookie_banner_position": { "type": "string", "enum": ["bottom-bar", "floating-right", "floating-left"] },
+                        "cookie_banner_title": { "type": "string" },
+                        "cookie_banner_message": { "type": "string" },
+                        "cookie_accept_all_label": { "type": "string" },
+                        "cookie_reject_label": { "type": "string" },
+                        "cookie_manage_label": { "type": "string" },
+                        "gate_builtin_analytics": { "type": "boolean" },
+                        "analytics_scripts_html": { "type": "string", "description": "Optional custom analytics scripts HTML gated by analytics consent" },
+                        "marketing_scripts_html": { "type": "string", "description": "Optional custom marketing scripts HTML gated by marketing consent" },
+                        "gtm_id": { "type": "string", "description": "Google Tag Manager container ID, e.g. 'GTM-XXXXXXX'" },
+                        "ga4_id": { "type": "string", "description": "Google Analytics 4 measurement ID, e.g. 'G-XXXXXXXXXX'" },
+                        "google_ads_id": { "type": "string", "description": "Google Ads tag ID, e.g. 'AW-123456789'" },
+                        "google_ads_enhanced_conversions": { "type": "boolean", "description": "Enable SHA-256 Enhanced Conversions for Google Ads form & click conversions" },
+                        "meta_pixel_id": { "type": "string", "description": "Meta / Facebook Pixel ID" },
+                        "hotjar_id": { "type": "string", "description": "Hotjar site ID" },
+                        "adflow_tracker_enabled": { "type": "boolean", "description": "Enable AdFlow tracker script" },
+                        "adflow_tracker_url": { "type": "string", "description": "AdFlow tracker script URL (default 'https://go.adpagina.nl/tracker.js')" },
+                        "consent_mode": {
+                            "type": "string",
+                            "enum": ["strict_opt_in", "consent_mode_default_denied", "consent_mode_default_granted"],
+                            "description": "Consent Mode v2 strategy"
+                        },
+                        "consent_url_passthrough": { "type": "boolean" },
+                        "consent_ads_data_redaction": { "type": "boolean" },
+                        "consent_wait_for_update_ms": { "type": "integer", "description": "Consent Mode v2 wait_for_update milliseconds (0..=10000, default 500)" },
+                        "attribution_capture_enabled": { "type": "boolean", "description": "Capture UTM / gclid / fbclid / wbraid / gbraid first-touch & last-touch attribution" },
+                        "track_tel_clicks": { "type": "boolean" },
+                        "tel_conversion_label": { "type": "string", "description": "Google Ads conversion label for tel: link clicks" },
+                        "track_mailto_clicks": { "type": "boolean" },
+                        "mailto_conversion_label": { "type": "string", "description": "Google Ads conversion label for mailto: link clicks" },
+                        "track_whatsapp_clicks": { "type": "boolean" },
+                        "whatsapp_conversion_label": { "type": "string", "description": "Google Ads conversion label for WhatsApp link clicks" },
+                        "global_floating_widget_html": { "type": "string" },
+                        "global_floating_widget_consent": { "type": "string", "enum": ["necessary", "analytics", "marketing"] },
+                        "permissions_policy_payment_origins": { "type": "array", "items": { "type": "string" } },
+                        "extra_csp_directives": { "type": "string" },
+                        "hash_query_route_rules": { "type": "string" }
+                    }
+                }
+            },
+            {
                 "name": "daypress_import_wp_bundle",
                 "description": "Execute a 1-Click WordPress migration bundle import with relational ID remapping and Elementor/Divi/Gutenberg AST transpilation, OR incrementally upload media files into the Media Library (/uploads/...) with automatic WebP/AVIF & dimension metadata by passing bundle: {\"media\": [{\"file_name\", \"mime_type\", \"title\", \"alt_text\", \"base64_data\"}]} with site_settings omitted.",
                 "inputSchema": {
@@ -205,7 +253,7 @@ pub fn mcp_tools_manifest() -> Value {
             },
             {
                 "name": "daypress_create_form",
-                "description": "Create a new Daypress form from either a custom `fields` array (`FormFieldSchema`) or a starter `preset` ('contact', 'quote', 'lead_funnel', 'callback', 'newsletter', 'application', 'blank'), with optional `settings` and optional 1-step `attach_to_post_id` linking.",
+                "description": "Create a new Daypress form from either a custom `fields` array (`FormFieldSchema`) or a starter `preset` ('contact', 'quote', 'lead_funnel', 'callback', 'newsletter', 'application', 'blank'), with optional `settings`, optional per-form write-only AEAD-encrypted GoHighLevel credentials (`ghl_location_id`, `ghl_api_token` / `ghl_api_key`, `ghl_webhook_signing_secret`), and optional 1-step `attach_to_post_id` linking.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["title"],
@@ -214,6 +262,10 @@ pub fn mcp_tools_manifest() -> Value {
                         "preset": { "type": "string", "description": "Optional starter template ('contact', 'quote', 'callback', 'newsletter', 'application', 'blank') used when fields is omitted" },
                         "fields": { "type": "array", "description": "Array of FormFieldSchema objects (required unless preset is provided). Supports optional ghl_custom_field_key, ghl_custom_field_id, monday_column_id, and monday_column_type." },
                         "settings": { "type": "object", "description": "Optional FormSettings object (email, webhook, GoHighLevel ghl_*, and Monday.com monday_enabled, monday_board_id, monday_group_id, monday_item_name_template, monday_column_mappings, monday_dry_run)" },
+                        "ghl_location_id": { "type": "string", "description": "Optional per-form GoHighLevel Location ID override (AEAD encrypted on save; never returned)." },
+                        "ghl_api_token": { "type": "string", "description": "Optional per-form GoHighLevel Private Integration Token override (AEAD encrypted on save; never returned)." },
+                        "ghl_api_key": { "type": "string", "description": "Alias for ghl_api_token (AEAD encrypted on save; never returned)." },
+                        "ghl_webhook_signing_secret": { "type": "string", "description": "Optional per-form GoHighLevel webhook signing secret override (AEAD encrypted on save; never returned)." },
                         "attach_to_post_id": { "type": "integer", "description": "Optional page/post ID to immediately attach this form to" },
                         "attach_position": { "type": "string", "enum": ["append", "prepend"], "default": "append" },
                         "attach_heading": { "type": "string", "description": "Optional heading inserted above the attached form" }
@@ -222,7 +274,7 @@ pub fn mcp_tools_manifest() -> Value {
             },
             {
                 "name": "daypress_update_form",
-                "description": "Update an existing Daypress form's title, fields array, or partial settings object by ID (unspecified settings keys are preserved), with optional 1-step `attach_to_post_id` linking.",
+                "description": "Update an existing Daypress form's title, fields array, or partial settings object by ID (unspecified settings keys are preserved), optional per-form write-only AEAD-encrypted GoHighLevel credentials (`ghl_location_id`, `ghl_api_token` / `ghl_api_key`, `ghl_webhook_signing_secret`, `clear_ghl_secrets`), and optional 1-step `attach_to_post_id` linking.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["id"],
@@ -231,6 +283,11 @@ pub fn mcp_tools_manifest() -> Value {
                         "title": { "type": "string" },
                         "fields": { "type": "array" },
                         "settings": { "type": "object" },
+                        "ghl_location_id": { "type": "string", "description": "Optional per-form GoHighLevel Location ID override (AEAD encrypted on save; never returned)." },
+                        "ghl_api_token": { "type": "string", "description": "Optional per-form GoHighLevel Private Integration Token override (AEAD encrypted on save; never returned)." },
+                        "ghl_api_key": { "type": "string", "description": "Alias for ghl_api_token (AEAD encrypted on save; never returned)." },
+                        "ghl_webhook_signing_secret": { "type": "string", "description": "Optional per-form GoHighLevel webhook signing secret override (AEAD encrypted on save; never returned)." },
+                        "clear_ghl_secrets": { "type": "array", "items": { "type": "string" }, "description": "Optional list of per-form GHL secrets to clear ('ghl_location_id', 'ghl_api_token', 'ghl_api_key', 'ghl_webhook_signing_secret')." },
                         "attach_to_post_id": { "type": "integer", "description": "Optional page/post ID to immediately attach this form to" },
                         "attach_position": { "type": "string", "enum": ["append", "prepend"], "default": "append" },
                         "attach_heading": { "type": "string", "description": "Optional heading inserted above the attached form" }
@@ -757,6 +814,74 @@ pub fn mcp_tools_manifest() -> Value {
                             "type": "integer",
                             "default": 50,
                             "description": "Maximum number of queue rows to return for action='queue' (1..=200)."
+                        }
+                    }
+                }
+            },
+            {
+                "name": "daypress_get_ghl_status",
+                "description": "Read-only inspection of this site's GoHighLevel (LeadConnector v2) integration: masked AEAD secret status (never plaintext), GHL-enabled forms, and CRM sync queue summary and recent jobs.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "form_id": {
+                            "type": "integer",
+                            "description": "Optional form ID to inspect effective credentials (per-form override vs sitewide fallback)."
+                        },
+                        "entry_id": {
+                            "type": "integer",
+                            "description": "Optional form entry ID filter for sync queue jobs."
+                        },
+                        "status": {
+                            "type": "string",
+                            "description": "Optional sync job status filter ('pending', 'succeeded', 'dead_letter')."
+                        },
+                        "queue_limit": {
+                            "type": "integer",
+                            "default": 20,
+                            "description": "Maximum number of recent GHL sync jobs to include (0..=100)."
+                        }
+                    }
+                }
+            },
+            {
+                "name": "daypress_update_ghl_settings",
+                "description": "Store, rotate, or clear GoHighLevel (LeadConnector v2) credentials write-only in this site's ChaCha20-Poly1305 AEAD secret vault (sitewide or per-form override via form_id). Never echoes plaintext credentials or ciphertext back; optionally tests LeadConnector v2 connectivity.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "form_id": {
+                            "type": "integer",
+                            "description": "Optional form ID to store per-form credential overrides (:form:{id}); omit for sitewide GHL credentials."
+                        },
+                        "ghl_location_id": {
+                            "type": "string",
+                            "description": "GoHighLevel Sub-Account Location ID (AEAD encrypted on save; never returned)."
+                        },
+                        "ghl_api_token": {
+                            "type": "string",
+                            "description": "GoHighLevel Private Integration Token / Bearer token (AEAD encrypted on save; never returned)."
+                        },
+                        "ghl_api_key": {
+                            "type": "string",
+                            "description": "Alias for ghl_api_token (AEAD encrypted on save; never returned)."
+                        },
+                        "ghl_webhook_signing_secret": {
+                            "type": "string",
+                            "description": "Optional GoHighLevel webhook signing secret (AEAD encrypted on save; never returned)."
+                        },
+                        "clear_secrets": {
+                            "type": "array",
+                            "items": {
+                                "type": "string",
+                                "enum": ["ghl_location_id", "ghl_api_token", "ghl_api_key", "ghl_webhook_signing_secret"]
+                            },
+                            "description": "Optional list of GHL secret keys to remove from the AEAD vault."
+                        },
+                        "test_connection": {
+                            "type": "boolean",
+                            "default": false,
+                            "description": "Run a live SSRF-safe LeadConnector v2 GET /locations/{location_id} connectivity check after saving."
                         }
                     }
                 }
